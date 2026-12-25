@@ -42,7 +42,17 @@ import { PlanExportDialog } from './PlanExportDialog';
 import { KeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
 import { ConfirmDialog } from './ConfirmDialog';
 import { TopBarMenu } from './TopBarMenu';
+import { NumberField } from '../common/NumberField';
 import { PRESET_FLOORPLANS } from '../../core/presets';
+import {
+  CUSTOM_PRESET_VALUE,
+  detectMatchingPresetKey,
+  shouldConfirmPresetSwitch,
+} from '../../core/presetMatch';
+import {
+  SCENE3D_READY_TIMEOUT_MS,
+  runWhen3DSceneReady,
+} from '../../core/scene3dReady';
 import { EditorTool, ViewMode } from '../../core/types';
 import { buildSharePlanUrl } from '../../core/export/urlSnapshot';
 import { fitOverlayToViewport } from '../../core/tracingMath';
@@ -121,7 +131,17 @@ export function capture3DCanvasSnapshot(
   }
 }
 
-export const TopBar: React.FC = () => {
+export interface TopBarProps {
+  hasBackupBeforeShared?: boolean;
+  onRestoreBackupBeforeShared?: () => void;
+  backupError?: string | null;
+}
+
+export const TopBar: React.FC<TopBarProps> = ({
+  hasBackupBeforeShared = false,
+  onRestoreBackupBeforeShared,
+  backupError = null,
+}) => {
   const { t, language } = useTranslation();
   const viewMode = useFloorplanStore((s) => s.viewMode);
   const activeTool = useFloorplanStore((s) => s.activeTool);
@@ -158,8 +178,16 @@ export const TopBar: React.FC = () => {
   const setShowPassageHeatmap = useFloorplanStore((s) => s.setShowPassageHeatmap);
   const passageReport = useFloorplanStore((s) => s.passageReport);
   const overlayError = useFloorplanStore((s) => s.overlayError);
+  // Primitive selector: returns matching preset key or null, avoiding re-renders during drag.
+  const matchedPresetKey = useFloorplanStore(detectMatchingPresetKey);
+  const presetSelectValue = matchedPresetKey ?? CUSTOM_PRESET_VALUE;
+  const exportSlug = matchedPresetKey ?? 'custom';
 
-  const [selectedPreset, setSelectedPreset] = useState<string>('standard-55');
+  const [pendingPresetKey, setPendingPresetKey] = useState<string | null>(null);
+  const [pending3dExport, setPending3dExport] = useState<
+    'snapshot' | 'glb' | 'usdz' | null
+  >(null);
+  const [export3dError, setExport3dError] = useState<string | null>(null);
   const [jsonModalMode, setJsonModalMode] = useState<'export' | 'import' | null>(null);
   const [jsonText, setJsonText] = useState<string>('');
   const [importError, setImportError] = useState<string | null>(null);
@@ -177,6 +205,7 @@ export const TopBar: React.FC = () => {
 
   const overlayFileInputRef = useRef<HTMLInputElement | null>(null);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const mountedRef = useRef<boolean>(true);
 
   const scheduleTimer = (fn: () => void, ms: number) => {
     const id = setTimeout(() => {
@@ -187,8 +216,10 @@ export const TopBar: React.FC = () => {
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     const timers = timersRef.current;
     return () => {
+      mountedRef.current = false;
       for (const id of timers) clearTimeout(id);
       timers.clear();
     };
@@ -249,7 +280,7 @@ export const TopBar: React.FC = () => {
     triggerDownload(
       svg,
       'image/svg+xml;charset=utf-8',
-      `plan-${planScale.replace(':', '_')}-${selectedPreset}.svg`
+      `plan-${planScale.replace(':', '_')}-${exportSlug}.svg`
     );
   };
 
@@ -263,14 +294,14 @@ export const TopBar: React.FC = () => {
       language,
       levelId: activeLevelId,
     });
-    triggerDownload(dxf, 'application/dxf;charset=utf-8', `plan-${selectedPreset}.dxf`);
+    triggerDownload(dxf, 'application/dxf;charset=utf-8', `plan-${exportSlug}.dxf`);
   };
 
   const handleDownloadBomCsv = async () => {
     const { exportFurnitureBomCsv } = await import('../../core/export/bomExport');
     const data = getPlanExportData();
     const csv = exportFurnitureBomCsv(data, { language });
-    triggerDownload(csv, 'text/csv;charset=utf-8', `stueckliste-${selectedPreset}.csv`);
+    triggerDownload(csv, 'text/csv;charset=utf-8', `stueckliste-${exportSlug}.csv`);
   };
 
   const handleDownloadBomMd = async () => {
@@ -280,53 +311,67 @@ export const TopBar: React.FC = () => {
       projectTitle: planTitle.trim() || undefined,
       language,
     });
-    triggerDownload(md, 'text/markdown;charset=utf-8', `stueckliste-${selectedPreset}.md`);
+    triggerDownload(md, 'text/markdown;charset=utf-8', `stueckliste-${exportSlug}.md`);
   };
 
-  const handleExportSnapshot = () => {
-    const triggerSnapshot = () => {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('wohnung-capture-snapshot', {
-            detail: { prefix: `architektur-render-${selectedPreset}` },
-          })
-        );
-      }
-    };
-
-    if (viewMode === '2d') {
-      setViewMode('3d-persp');
-      scheduleTimer(triggerSnapshot, 250);
-    } else {
-      triggerSnapshot();
+  const handleExportSnapshot = async () => {
+    if (pending3dExport !== null) return;
+    setExport3dError(null);
+    setPending3dExport('snapshot');
+    const ok = await runWhen3DSceneReady({
+      viewMode: useFloorplanStore.getState().viewMode,
+      setViewMode,
+      timeoutMs: SCENE3D_READY_TIMEOUT_MS,
+      onReady: () => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('wohnung-capture-snapshot', {
+              detail: { prefix: `architektur-render-${exportSlug}` },
+            })
+          );
+        }
+      },
+    });
+    if (!mountedRef.current) return;
+    setPending3dExport(null);
+    if (!ok) {
+      setExport3dError(t('planSafety.export3dTimeoutError'));
     }
   };
 
-  const trigger3dModelExport = (format: 'glb' | 'usdz', filename: string) => {
-    const dispatchExport = () => {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('wohnung-export-3d', {
-            detail: { format, filename },
-          })
-        );
-      }
-    };
-    setPlanExportModalOpen(false);
-    if (viewMode === '2d') {
-      setViewMode('3d-persp');
-      scheduleTimer(dispatchExport, 250);
+  const trigger3dModelExport = async (format: 'glb' | 'usdz', filename: string) => {
+    if (pending3dExport !== null) return;
+    setExport3dError(null);
+    setPending3dExport(format);
+    const ok = await runWhen3DSceneReady({
+      viewMode: useFloorplanStore.getState().viewMode,
+      setViewMode,
+      timeoutMs: SCENE3D_READY_TIMEOUT_MS,
+      onReady: () => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('wohnung-export-3d', {
+              detail: { format, filename },
+            })
+          );
+        }
+      },
+    });
+    if (!mountedRef.current) return;
+    setPending3dExport(null);
+    if (ok) {
+      setPlanExportModalOpen(false);
     } else {
-      dispatchExport();
+      setExport3dError(t('planSafety.export3dTimeoutError'));
     }
   };
 
   const handleDownloadGlb = () => {
-    trigger3dModelExport('glb', `wohnung-${selectedPreset}.glb`);
+    void trigger3dModelExport('glb', `wohnung-${exportSlug}.glb`);
   };
 
   const handleDownloadUsdz = () => {
-    trigger3dModelExport('usdz', `wohnung-${selectedPreset}.usdz`);
+    void trigger3dModelExport('usdz', `wohnung-${exportSlug}.usdz`);
   };
 
   const handleCopyShareLink = async (): Promise<'copied' | 'too-large' | 'error'> => {
@@ -391,7 +436,7 @@ export const TopBar: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `grundriss-${selectedPreset}-cm.json`;
+    a.download = `grundriss-${exportSlug}-cm.json`;
     a.click();
     scheduleTimer(() => URL.revokeObjectURL(url), 1000);
   };
@@ -604,17 +649,16 @@ export const TopBar: React.FC = () => {
               >
                 <span>115 cm</span>
               </button>
-              <input
-                type="number"
+              <NumberField
                 min={50}
                 max={250}
                 step={5}
                 value={cameraEyeLevelCm}
-                onChange={(e) => setCameraEyeLevelCm(Number(e.target.value) || 170)}
+                onCommit={setCameraEyeLevelCm}
                 aria-label={t('topbar.cameraPresets.eyeLevelAria')}
                 title={t('topbar.cameraPresets.eyeLevelTitle')}
                 className="select-input"
-                style={{ width: '60px', padding: '2px 4px', textAlign: 'center' }}
+                style={{ width: '72px' }}
               />
             </div>
           )}
@@ -629,13 +673,24 @@ export const TopBar: React.FC = () => {
             aria-label={t('topbar.actions.presetAria')}
             className="select-input"
             style={{ width: '215px' }}
-            value={selectedPreset}
+            value={presetSelectValue}
             onChange={(e) => {
               const key = e.target.value;
-              setSelectedPreset(key);
-              loadPreset(key);
+              if (key === CUSTOM_PRESET_VALUE || !(key in PRESET_FLOORPLANS)) {
+                return;
+              }
+              if (shouldConfirmPresetSwitch(useFloorplanStore.getState())) {
+                setPendingPresetKey(key);
+              } else {
+                loadPreset(key);
+              }
             }}
           >
+            {matchedPresetKey === null && (
+              <option value={CUSTOM_PRESET_VALUE}>
+                {t('planSafety.customPlanOption')}
+              </option>
+            )}
             {Object.entries(PRESET_FLOORPLANS).map(([key, preset]) => {
               const translatedLabel = t(`topbar.presets.${key}` as TranslationKey);
               const label =
@@ -669,14 +724,21 @@ export const TopBar: React.FC = () => {
           />
 
           <TopBarMenu
-            label={t('topbar.groups.fileMenu')}
+            label={
+              pending3dExport !== null
+                ? t('planSafety.waiting3dExport')
+                : t('topbar.groups.fileMenu')
+            }
             icon={<FolderOpen size={14} aria-hidden="true" />}
             align="right"
           >
             <button
               type="button"
               className="btn btn-outline"
-              onClick={() => setPlanExportModalOpen(true)}
+              onClick={() => {
+                setExport3dError(null);
+                setPlanExportModalOpen(true);
+              }}
               title={t('topbar.actions.export')}
             >
               <FileText size={14} aria-hidden="true" />
@@ -686,11 +748,17 @@ export const TopBar: React.FC = () => {
             <button
               type="button"
               className="btn btn-outline"
-              onClick={handleExportSnapshot}
+              disabled={pending3dExport !== null}
+              aria-busy={pending3dExport === 'snapshot'}
+              onClick={() => void handleExportSnapshot()}
               title={t('topbar.actions.exportRenderTitle')}
             >
               <Camera size={14} aria-hidden="true" />
-              <span>{t('topbar.actions.exportRenderLabel')}</span>
+              <span>
+                {pending3dExport === 'snapshot'
+                  ? t('planSafety.waiting3dExport')
+                  : t('topbar.actions.exportRenderLabel')}
+              </span>
             </button>
 
             <button
@@ -753,6 +821,19 @@ export const TopBar: React.FC = () => {
 
             <div className="topbar-menu-divider" />
 
+            {hasBackupBeforeShared && onRestoreBackupBeforeShared && (
+              <button
+                type="button"
+                className="btn btn-outline"
+                data-testid="restore-previous-own-plan"
+                onClick={onRestoreBackupBeforeShared}
+                title={t('planSafety.restorePreviousOwnPlanTitle')}
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+                <span>{t('planSafety.restorePreviousOwnPlanButton')}</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="btn btn-danger"
@@ -765,6 +846,16 @@ export const TopBar: React.FC = () => {
           </TopBarMenu>
 
           {overlayError && <span className="form-label" role="alert">{overlayError}</span>}
+          {backupError && (
+            <span className="form-label" role="alert" data-testid="restore-backup-error">
+              {backupError}
+            </span>
+          )}
+          {export3dError && (
+            <span className="form-label" role="alert" data-testid="export-3d-error">
+              {export3dError}
+            </span>
+          )}
 
           <button
             type="button"
@@ -835,6 +926,12 @@ export const TopBar: React.FC = () => {
         handleDownloadBomMd={handleDownloadBomMd}
         handleDownloadGlb={handleDownloadGlb}
         handleDownloadUsdz={handleDownloadUsdz}
+        pending3dFormat={
+          pending3dExport === 'glb' || pending3dExport === 'usdz'
+            ? pending3dExport
+            : null
+        }
+        export3dError={export3dError}
       />
       {structuredImportOpen && (
         <Suspense fallback={null}>
@@ -846,6 +943,20 @@ export const TopBar: React.FC = () => {
       )}
       <KeyboardShortcutsDialog />
       <ConfirmDialog
+        isOpen={pendingPresetKey !== null}
+        title={t('planSafety.presetSwitchTitle')}
+        message={t('planSafety.presetSwitchMessage')}
+        confirmLabel={t('planSafety.presetSwitchConfirm')}
+        onCancel={() => setPendingPresetKey(null)}
+        onConfirm={() => {
+          const key = pendingPresetKey;
+          setPendingPresetKey(null);
+          if (key) {
+            loadPreset(key);
+          }
+        }}
+      />
+      <ConfirmDialog
         isOpen={resetConfirmOpen}
         title={t('dialogs.confirm.resetTitle')}
         message={t('dialogs.confirm.resetMessage')}
@@ -853,7 +964,6 @@ export const TopBar: React.FC = () => {
         onCancel={() => setResetConfirmOpen(false)}
         onConfirm={() => {
           setResetConfirmOpen(false);
-          setSelectedPreset('standard-55');
           loadPreset('standard-55');
         }}
       />

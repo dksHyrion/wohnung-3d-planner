@@ -698,17 +698,17 @@ describe('Toggleable Staging & Decor in Furniture Models (Task 4)', () => {
       let html = ReactDOMServer.renderToStaticMarkup(React.createElement(TopBar));
       expect(html).not.toContain('<span>170 cm</span>');
       expect(html).not.toContain('<span>115 cm</span>');
-      expect(html).not.toContain('type="number"');
+      expect(html).not.toContain('role="spinbutton"');
 
-      // 2. With first-person preset: quick buttons and input ARE rendered
+      // 2. With first-person preset: quick buttons and NumberField spinbutton ARE rendered
       useFloorplanStore.setState({ cameraPreset: 'first-person', cameraEyeLevelCm: 170 });
       html = ReactDOMServer.renderToStaticMarkup(React.createElement(TopBar));
       expect(html).toContain('<span>170 cm</span>');
       expect(html).toContain('<span>115 cm</span>');
-      expect(html).toContain('type="number"');
-      expect(html).toContain('min="50"');
-      expect(html).toContain('max="250"');
-      expect(html).toContain('step="5"');
+      expect(html).toContain('role="spinbutton"');
+      expect(html).toContain('aria-valuemin="50"');
+      expect(html).toContain('aria-valuemax="250"');
+      expect(html).toContain('aria-valuenow="170"');
       expect(html).toContain('value="170"');
     });
 

@@ -244,9 +244,39 @@ export interface RoofSlope {
   levelId?: string;
 }
 
+export type CollisionMessageKey =
+  | 'wallExceeded'
+  | 'cornerOverflowLeft'
+  | 'cornerOverflowRight'
+  | 'blocksDoorBy'
+  | 'blocksSlidingDoorBy'
+  | 'blocksPassageBy'
+  | 'blocksBalconyDoorBy'
+  | 'coversWindowBy'
+  | 'wallIntersection'
+  | 'inDoorSwing'
+  | 'blocksDoor'
+  | 'blocksSlidingDoor'
+  | 'blocksBalconyDoor'
+  | 'coversWindow'
+  | 'clearanceBlockedByFurniture'
+  | 'clearanceBlockedByDoorSwing'
+  | 'clearanceBlockedByWall'
+  | 'roofSlopeExceeded'
+  | 'fixtureBlockedRadiator'
+  | 'fixtureBlockedSwitch'
+  | 'fixtureBlockedSocket'
+  | 'fixtureBlockedDataOutlet'
+  | 'fixtureBlockedWaterOutlet'
+  | 'fixtureBlockedShaft'
+  | 'blocksStairOpening'
+  | 'furnitureIntersection';
+
 export interface CollisionIssue {
   type: CollisionIssueType;
   message: string;
+  messageKey?: CollisionMessageKey;
+  messageParams?: Record<string, string | number>;
   overflowCm?: number;
   targetId?: string;
 }

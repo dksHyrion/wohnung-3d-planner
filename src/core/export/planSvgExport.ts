@@ -177,6 +177,7 @@ export function exportScaledFloorplanSvg(
   const fitInfo = computePlanFit(rawData, options);
   const effectiveScale = fitInfo.effectiveScale;
   const scaleRatio = effectiveScale === '1:200' ? 0.05 : effectiveScale === '1:100' ? 0.1 : 0.2; // mm per cm
+  const cmPerUnit = Number((1 / scaleRatio).toFixed(6));
   const paper = options.paperSize ?? 'A4';
   const orientation = options.orientation ?? 'landscape';
 
@@ -230,7 +231,7 @@ export function exportScaledFloorplanSvg(
   // Header & Styles
   parts.push(`<?xml version="1.0" encoding="UTF-8"?>`);
   parts.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${paperW}mm" height="${paperH}mm" viewBox="0 0 ${paperW} ${paperH}" data-scale="${effectiveScale}" data-fits="${fitInfo.fits}">`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${paperW}mm" height="${paperH}mm" viewBox="0 0 ${paperW} ${paperH}" data-scale="${effectiveScale}" data-cm-per-unit="${cmPerUnit}" data-fits="${fitInfo.fits}">`
   );
   parts.push(`  <defs>
     <pattern id="arch-wall-hatch" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">

@@ -23,6 +23,7 @@ export {
 } from './roomPolygons';
 
 export {
+  type SplitWallExtras,
   splitWallsAtCorner,
   splitCrossingWalls,
 } from './wallTopology';

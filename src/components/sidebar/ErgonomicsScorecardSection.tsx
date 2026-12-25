@@ -24,27 +24,58 @@ export const ErgonomicsScorecardSection: React.FC = () => {
   const setShowPassageHeatmap = useFloorplanStore((s) => s.setShowPassageHeatmap);
   const timeOfDay = useFloorplanStore((s) => s.timeOfDay);
   const alignSunWithWindows = useFloorplanStore((s) => s.alignSunWithWindows);
-  const levelScoped = useActiveLevelEntities();
+  const {
+    corners: levelCorners,
+    walls: levelWalls,
+    openings: levelOpenings,
+    fixtures: levelFixtures,
+    furniture: levelFurniture,
+  } = useActiveLevelEntities();
 
   const mepDiagnostics = React.useMemo(() => {
-    if (!showPassageHeatmap || levelScoped.fixtures.length === 0) return null;
-    const obbMap = new Map(levelScoped.furniture.map((f) => [f.id, computeFurnitureOBBs(f)]));
-    const rooms = computeFloorPolygons(levelScoped.corners, levelScoped.walls);
-    return evaluateMepDiagnostics(levelScoped, obbMap, rooms);
-  }, [showPassageHeatmap, levelScoped]);
+    if (!showPassageHeatmap || levelFixtures.length === 0) return null;
+    const obbMap = new Map(levelFurniture.map((f) => [f.id, computeFurnitureOBBs(f)]));
+    const rooms = computeFloorPolygons(levelCorners, levelWalls);
+    return evaluateMepDiagnostics(
+      {
+        corners: levelCorners,
+        walls: levelWalls,
+        openings: levelOpenings,
+        fixtures: levelFixtures,
+        furniture: levelFurniture,
+      },
+      obbMap,
+      rooms
+    );
+  }, [
+    showPassageHeatmap,
+    levelCorners,
+    levelWalls,
+    levelOpenings,
+    levelFixtures,
+    levelFurniture,
+  ]);
 
   const walkSightReport = React.useMemo(() => {
     if (!showPassageHeatmap) return null;
     return evaluateWalkAndSightlines(
       {
-        corners: levelScoped.corners,
-        walls: levelScoped.walls,
-        openings: levelScoped.openings,
-        furniture: levelScoped.furniture,
+        corners: levelCorners,
+        walls: levelWalls,
+        openings: levelOpenings,
+        furniture: levelFurniture,
       },
       { timeOfDay, alignSunWithWindows }
     );
-  }, [showPassageHeatmap, levelScoped, timeOfDay, alignSunWithWindows]);
+  }, [
+    showPassageHeatmap,
+    levelCorners,
+    levelWalls,
+    levelOpenings,
+    levelFurniture,
+    timeOfDay,
+    alignSunWithWindows,
+  ]);
 
   return (
     <section className="sidebar-section" data-testid="ergonomics-scorecard-section">

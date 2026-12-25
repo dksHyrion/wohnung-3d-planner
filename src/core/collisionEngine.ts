@@ -1,15 +1,23 @@
 import * as THREE from 'three';
 import { OBB } from 'three/addons/math/OBB.js';
 import {
+  CollisionIssue,
   Corner,
   Wall,
   WallOpening,
   FurnitureItem,
   FloorplanData,
   FurnitureCollisionReport,
+  RoofSlope,
+  WallFixture,
   EPSILON_CM,
 } from './types';
-import { getEntityLevelId, normalizeLevels, scopeFloorplanToLevel } from './levels';
+import {
+  DEFAULT_LEVEL_ID,
+  getEntityLevelId,
+  normalizeLevels,
+  scopeFloorplanToLevel,
+} from './levels';
 import { computeStairGeometry } from './stairsMath';
 import { getWallGeometry, checkWallFitCm, computeFloorPolygons } from './wallMath';
 import { doorHingeOnRight, doorSwingsInward, openingHasSwingArc } from './doorLeaf';
@@ -19,11 +27,14 @@ import { computeWallSubSegments } from './wallSubSegments';
 import {
   getEffectiveCeilingHeightAt,
   resolveRoofSlopePlanes,
+  type RoofSlopePlane,
 } from './roofSlopeMath';
 import {
   computeWallFixtureBoxes,
   doesFurnitureBlockFixture,
   formatFixtureCollisionMessage,
+  getFixtureCollisionMessageKey,
+  type ResolvedWallFixtureBox,
 } from './mepFixtures';
 
 export { segmentsIntersect2D };
@@ -426,14 +437,14 @@ function enclosingBox(obbs: OBB[]): THREE.Box3 {
   return box.expandByScalar(0.01);
 }
 
-interface StairObstacleEntry {
+export interface StairObstacleEntry {
   stairId: string;
   obb: OBB;
   box: THREE.Box3;
 }
 
-function computeStairObstaclesForLevel(
-  data: FloorplanData,
+export function computeStairObstaclesForLevel(
+  data: Pick<FloorplanData, 'levels' | 'stairs'>,
   levelId: string
 ): StairObstacleEntry[] {
   const stairs = data.stairs ?? [];
@@ -490,57 +501,67 @@ function computeStairObstaclesForLevel(
   return entries;
 }
 
-export function evaluateFloorplanCollisions(
-  data: FloorplanData
-): Record<string, FurnitureCollisionReport> {
-  const levelIds = new Set<string>(
-    normalizeLevels(data.levels).map((l) => l.id)
-  );
-  for (const f of data.furniture) levelIds.add(getEntityLevelId(f));
-  for (const w of data.walls) levelIds.add(getEntityLevelId(w));
-  for (const st of data.stairs ?? []) {
-    levelIds.add(st.fromLevelId);
-    levelIds.add(st.toLevelId);
-  }
-
-  if (levelIds.size <= 1 && (data.stairs ?? []).length === 0) {
-    return evaluateSingleLevelCollisions(data, []);
-  }
-
-  const combined: Record<string, FurnitureCollisionReport> = {};
-  for (const levelId of levelIds) {
-    const scoped = scopeFloorplanToLevel(data, levelId);
-    if (scoped.furniture.length === 0) continue;
-    const stairEntries = computeStairObstaclesForLevel(data, levelId);
-    Object.assign(combined, evaluateSingleLevelCollisions(scoped, stairEntries));
-  }
-  return combined;
+interface LevelStaticGeometry {
+  cornerMap: Map<string, Corner>;
+  wallMap: Map<string, Wall>;
+  openings: WallOpening[];
+  wallEntries: Array<{ wall: Wall; start: Corner; end: Corner; obb: OBB; box: THREE.Box3 }>;
+  openingThresholdEntries: Array<{
+    opening: WallOpening;
+    wall: Wall;
+    obb: OBB;
+    box: THREE.Box3;
+  }>;
+  doorSwingEntries: Array<{
+    opening: WallOpening;
+    sector: DoorSwingSector;
+  }>;
+  roofPlanes: RoofSlopePlane[];
+  fixtureBoxes: ResolvedWallFixtureBox[];
+  maxCeilingCm: number;
 }
 
-function evaluateSingleLevelCollisions(
-  data: FloorplanData,
-  stairEntries: StairObstacleEntry[]
-): Record<string, FurnitureCollisionReport> {
-  const cornerMap = new Map(data.corners.map((c) => [c.id, c]));
-  const wallMap = new Map(data.walls.map((w) => [w.id, w]));
+interface LevelStaticCacheEntry {
+  isSingleLevel: boolean;
+  rawCorners: Corner[];
+  rawWalls: Wall[];
+  rawOpenings: WallOpening[];
+  rawRoofSlopes: RoofSlope[] | undefined;
+  rawFixtures: WallFixture[] | undefined;
+  geometry: LevelStaticGeometry;
+}
 
-  const furnitureOBBs = new Map<string, OBB[]>();
-  const furnitureBoxes = new Map<string, THREE.Box3>();
-  for (const item of data.furniture) {
-    const obbs = computeFurnitureOBBs(item, EPSILON_CM);
-    furnitureOBBs.set(item.id, obbs);
-    furnitureBoxes.set(item.id, enclosingBox(obbs));
-  }
+export const MAX_LEVEL_STATIC_CACHE_ENTRIES = 16;
+
+const levelStaticGeometryCache = new Map<string, LevelStaticCacheEntry>();
+
+export function clearCollisionStaticCache(): void {
+  levelStaticGeometryCache.clear();
+}
+
+export function getCollisionStaticCacheSize(): number {
+  return levelStaticGeometryCache.size;
+}
+
+function buildLevelStaticGeometry(scoped: {
+  corners: Corner[];
+  walls: Wall[];
+  openings: WallOpening[];
+  roofSlopes?: RoofSlope[];
+  fixtures?: WallFixture[];
+}): LevelStaticGeometry {
+  const cornerMap = new Map(scoped.corners.map((c) => [c.id, c]));
+  const wallMap = new Map(scoped.walls.map((w) => [w.id, w]));
 
   const openingsByWall = new Map<string, WallOpening[]>();
-  for (const op of data.openings) {
+  for (const op of scoped.openings) {
     const list = openingsByWall.get(op.wallId);
     if (list) list.push(op);
     else openingsByWall.set(op.wallId, [op]);
   }
 
   const wallEntries: Array<{ wall: Wall; start: Corner; end: Corner; obb: OBB; box: THREE.Box3 }> = [];
-  for (const wall of data.walls) {
+  for (const wall of scoped.walls) {
     const start = cornerMap.get(wall.startCornerId);
     const end = cornerMap.get(wall.endCornerId);
     if (!start || !end) continue;
@@ -559,7 +580,7 @@ function evaluateSingleLevelCollisions(
     obb: OBB;
     box: THREE.Box3;
   }> = [];
-  for (const op of data.openings) {
+  for (const op of scoped.openings) {
     if (op.type === 'passage') continue;
     const wall = wallMap.get(op.wallId);
     if (!wall) continue;
@@ -576,7 +597,7 @@ function evaluateSingleLevelCollisions(
     opening: WallOpening;
     sector: DoorSwingSector;
   }> = [];
-  for (const op of data.openings) {
+  for (const op of scoped.openings) {
     if (!openingHasSwingArc(op.type)) continue;
     const wall = wallMap.get(op.wallId);
     if (!wall) continue;
@@ -587,19 +608,17 @@ function evaluateSingleLevelCollisions(
     if (sector) doorSwingEntries.push({ opening: op, sector });
   }
 
-  const reports: Record<string, FurnitureCollisionReport> = {};
-
-  const roofSlopes = data.roofSlopes ?? [];
-  const fixtures = data.fixtures ?? [];
+  const roofSlopes = scoped.roofSlopes ?? [];
+  const fixtures = scoped.fixtures ?? [];
   const computedRooms =
     roofSlopes.length > 0 || fixtures.length > 0
-      ? computeFloorPolygons(data.corners, data.walls)
+      ? computeFloorPolygons(scoped.corners, scoped.walls)
       : [];
   const roofPlanes =
     roofSlopes.length > 0
       ? resolveRoofSlopePlanes(
-          data.corners,
-          data.walls,
+          scoped.corners,
+          scoped.walls,
           roofSlopes,
           computedRooms
         )
@@ -607,18 +626,201 @@ function evaluateSingleLevelCollisions(
   const fixtureBoxes =
     fixtures.length > 0
       ? computeWallFixtureBoxes(
-          data.corners,
-          data.walls,
+          scoped.corners,
+          scoped.walls,
           fixtures,
           computedRooms
         )
       : [];
   const maxCeilingCm =
-    data.walls.length > 0
-      ? Math.max(250, ...data.walls.map((w) => w.heightCm))
+    scoped.walls.length > 0
+      ? Math.max(250, ...scoped.walls.map((w) => w.heightCm))
       : 250;
 
+  return {
+    cornerMap,
+    wallMap,
+    openings: scoped.openings,
+    wallEntries,
+    openingThresholdEntries,
+    doorSwingEntries,
+    roofPlanes,
+    fixtureBoxes,
+    maxCeilingCm,
+  };
+}
+
+function getOrBuildLevelStaticGeometry(
+  levelId: string,
+  isSingleLevel: boolean,
+  rawData: FloorplanData
+): LevelStaticGeometry {
+  const existing = levelStaticGeometryCache.get(levelId);
+  if (
+    existing &&
+    existing.isSingleLevel === isSingleLevel &&
+    existing.rawCorners === rawData.corners &&
+    existing.rawWalls === rawData.walls &&
+    existing.rawOpenings === rawData.openings &&
+    existing.rawRoofSlopes === rawData.roofSlopes &&
+    existing.rawFixtures === rawData.fixtures
+  ) {
+    levelStaticGeometryCache.delete(levelId);
+    levelStaticGeometryCache.set(levelId, existing);
+    return existing.geometry;
+  }
+
+  const scoped = isSingleLevel ? rawData : scopeFloorplanToLevel(rawData, levelId);
+  const geometry = buildLevelStaticGeometry(scoped);
+
+  levelStaticGeometryCache.delete(levelId);
+  levelStaticGeometryCache.set(levelId, {
+    isSingleLevel,
+    rawCorners: rawData.corners,
+    rawWalls: rawData.walls,
+    rawOpenings: rawData.openings,
+    rawRoofSlopes: rawData.roofSlopes,
+    rawFixtures: rawData.fixtures,
+    geometry,
+  });
+
+  while (levelStaticGeometryCache.size > MAX_LEVEL_STATIC_CACHE_ENTRIES) {
+    const oldestKey = levelStaticGeometryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    levelStaticGeometryCache.delete(oldestKey);
+  }
+
+  return geometry;
+}
+
+export function evaluateFloorplanCollisions(
+  data: FloorplanData
+): Record<string, FurnitureCollisionReport> {
+  const levelIds = new Set<string>(
+    normalizeLevels(data.levels).map((l) => l.id)
+  );
+  for (const f of data.furniture) levelIds.add(getEntityLevelId(f));
+  for (const w of data.walls) levelIds.add(getEntityLevelId(w));
+  for (const st of data.stairs ?? []) {
+    levelIds.add(st.fromLevelId);
+    levelIds.add(st.toLevelId);
+  }
+
+  if (levelIds.size <= 1 && (data.stairs ?? []).length === 0) {
+    const soleLevelId = levelIds.values().next().value ?? DEFAULT_LEVEL_ID;
+    const staticGeom = getOrBuildLevelStaticGeometry(soleLevelId, true, data);
+    return evaluateSingleLevelCollisions(data.furniture, staticGeom, []);
+  }
+
+  const furnitureByLevel = new Map<string, FurnitureItem[]>();
   for (const item of data.furniture) {
+    const lid = getEntityLevelId(item);
+    const list = furnitureByLevel.get(lid);
+    if (list) list.push(item);
+    else furnitureByLevel.set(lid, [item]);
+  }
+
+  const combined: Record<string, FurnitureCollisionReport> = {};
+  for (const levelId of levelIds) {
+    const levelFurniture = furnitureByLevel.get(levelId);
+    if (!levelFurniture || levelFurniture.length === 0) continue;
+    const staticGeom = getOrBuildLevelStaticGeometry(levelId, false, data);
+    const stairEntries = computeStairObstaclesForLevel(data, levelId);
+    Object.assign(
+      combined,
+      evaluateSingleLevelCollisions(levelFurniture, staticGeom, stairEntries)
+    );
+  }
+  return combined;
+}
+
+export interface RoofSlopeExceedance {
+  slopeId: string;
+  overflowCm: number;
+  topYCm: number;
+  ceilingYCm: number;
+}
+
+export function checkOBBsAgainstRoofSlopes(
+  itemOBBs: OBB[],
+  roofPlanes: RoofSlopePlane[],
+  maxCeilingCm: number
+): RoofSlopeExceedance | null {
+  if (roofPlanes.length === 0) return null;
+  let maxOverflow = 0;
+  let worstCeilingY = maxCeilingCm;
+  let worstTopY = 0;
+  let worstSlopeId: string | null = null;
+
+  for (const obb of itemOBBs) {
+    const topY = obb.center.y + obb.halfSize.y;
+    const e = obb.rotation.elements;
+    const hx = obb.halfSize.x;
+    const hz = obb.halfSize.z;
+    const samplePts = [
+      { x: obb.center.x, z: obb.center.z },
+      { x: obb.center.x + hx * e[0] + hz * e[6], z: obb.center.z + hx * e[2] + hz * e[8] },
+      { x: obb.center.x - hx * e[0] + hz * e[6], z: obb.center.z - hx * e[2] + hz * e[8] },
+      { x: obb.center.x + hx * e[0] - hz * e[6], z: obb.center.z + hx * e[2] - hz * e[8] },
+      { x: obb.center.x - hx * e[0] - hz * e[6], z: obb.center.z - hx * e[2] - hz * e[8] },
+    ];
+    for (const pt of samplePts) {
+      const { ceilingYCm, limitingSlopeId } = getEffectiveCeilingHeightAt(
+        pt.x,
+        pt.z,
+        roofPlanes,
+        maxCeilingCm
+      );
+      const overflow = topY - ceilingYCm;
+      if (limitingSlopeId && overflow > EPSILON_CM && overflow > maxOverflow) {
+        maxOverflow = overflow;
+        worstCeilingY = ceilingYCm;
+        worstTopY = topY;
+        worstSlopeId = limitingSlopeId;
+      }
+    }
+  }
+
+  if (!worstSlopeId || maxOverflow <= EPSILON_CM) {
+    return null;
+  }
+
+  return {
+    slopeId: worstSlopeId,
+    overflowCm: maxOverflow,
+    topYCm: worstTopY,
+    ceilingYCm: worstCeilingY,
+  };
+}
+
+function evaluateSingleLevelCollisions(
+  furniture: FurnitureItem[],
+  staticGeom: LevelStaticGeometry,
+  stairEntries: StairObstacleEntry[]
+): Record<string, FurnitureCollisionReport> {
+  const {
+    cornerMap,
+    wallMap,
+    openings,
+    wallEntries,
+    openingThresholdEntries,
+    doorSwingEntries,
+    roofPlanes,
+    fixtureBoxes,
+    maxCeilingCm,
+  } = staticGeom;
+
+  const furnitureOBBs = new Map<string, OBB[]>();
+  const furnitureBoxes = new Map<string, THREE.Box3>();
+  for (const item of furniture) {
+    const obbs = computeFurnitureOBBs(item, EPSILON_CM);
+    furnitureOBBs.set(item.id, obbs);
+    furnitureBoxes.set(item.id, enclosingBox(obbs));
+  }
+
+  const reports: Record<string, FurnitureCollisionReport> = {};
+
+  for (const item of furniture) {
     const itemOBBs = furnitureOBBs.get(item.id)!;
     const itemBox = furnitureBoxes.get(item.id)!;
     const report: FurnitureCollisionReport = {
@@ -639,7 +841,7 @@ function evaluateSingleLevelCollisions(
             start,
             end,
             snappedWall,
-            data.openings,
+            openings,
             item,
             EPSILON_CM
           );
@@ -662,6 +864,7 @@ function evaluateSingleLevelCollisions(
             type: 'wall-intersection',
             targetId: entry.wall.id,
             message: `Schneidet Wand (${entry.wall.id}).`,
+            messageKey: 'wallIntersection',
           });
         }
       }
@@ -678,6 +881,8 @@ function evaluateSingleLevelCollisions(
             type: 'opening-blocked',
             targetId: swing.opening.id,
             message: `Steht im Schwenkbereich der Tür (${swing.opening.widthCm} cm).`,
+            messageKey: 'inDoorSwing',
+            messageParams: { widthCm: swing.opening.widthCm },
           });
         }
       }
@@ -699,17 +904,37 @@ function evaluateSingleLevelCollisions(
           (i) => i.type === 'opening-blocked' && i.targetId === op.id
         );
         if (!alreadyBlocked) {
+          const openingIssue: Pick<
+            CollisionIssue,
+            'message' | 'messageKey' | 'messageParams'
+          > =
+            op.type === 'door'
+              ? {
+                  message: `Blockiert Türöffnung (${op.widthCm} cm).`,
+                  messageKey: 'blocksDoor',
+                  messageParams: { widthCm: op.widthCm },
+                }
+              : op.type === 'sliding-door'
+              ? {
+                  message: `Blockiert Schiebetür (${op.widthCm} cm).`,
+                  messageKey: 'blocksSlidingDoor',
+                  messageParams: { widthCm: op.widthCm },
+                }
+              : op.type === 'balcony-door'
+              ? {
+                  message: `Blockiert Balkontür (${op.widthCm} cm).`,
+                  messageKey: 'blocksBalconyDoor',
+                  messageParams: { widthCm: op.widthCm },
+                }
+              : {
+                  message: `Verdeckt Fenster (Brüstung ${op.sillHeightCm} cm).`,
+                  messageKey: 'coversWindow',
+                  messageParams: { sillHeightCm: op.sillHeightCm },
+                };
           report.issues.push({
             type: 'opening-blocked',
             targetId: op.id,
-            message:
-              op.type === 'door'
-                ? `Blockiert Türöffnung (${op.widthCm} cm).`
-                : op.type === 'sliding-door'
-                ? `Blockiert Schiebetür (${op.widthCm} cm).`
-                : op.type === 'balcony-door'
-                ? `Blockiert Balkontür (${op.widthCm} cm).`
-                : `Verdeckt Fenster (Brüstung ${op.sillHeightCm} cm).`,
+            ...openingIssue,
           });
         }
       }
@@ -720,7 +945,7 @@ function evaluateSingleLevelCollisions(
     if (clearanceOBB) {
       const clearanceBox = enclosingBox([clearanceOBB]);
       // 4a. Check intersection against all OTHER furniture items' OBBs
-      for (const other of data.furniture) {
+      for (const other of furniture) {
         if (other.id === item.id) continue;
         const otherOBBs = furnitureOBBs.get(other.id);
         if (!otherOBBs || !clearanceBox.intersectsBox(furnitureBoxes.get(other.id)!)) continue;
@@ -733,6 +958,12 @@ function evaluateSingleLevelCollisions(
               type: 'clearance-blocked',
               targetId: other.id,
               message: `Auszugszone vor "${item.name}" (${item.clearanceZoneCm} cm) blockiert durch "${other.name}".`,
+              messageKey: 'clearanceBlockedByFurniture',
+              messageParams: {
+                name: item.name,
+                clearanceCm: item.clearanceZoneCm!,
+                otherName: other.name,
+              },
             });
             report.hasCollision = true;
           }
@@ -750,6 +981,11 @@ function evaluateSingleLevelCollisions(
               type: 'clearance-blocked',
               targetId: swing.opening.id,
               message: `Auszugszone vor "${item.name}" (${item.clearanceZoneCm} cm) blockiert durch Türschwenkbereich.`,
+              messageKey: 'clearanceBlockedByDoorSwing',
+              messageParams: {
+                name: item.name,
+                clearanceCm: item.clearanceZoneCm!,
+              },
             });
             report.hasCollision = true;
           }
@@ -768,6 +1004,11 @@ function evaluateSingleLevelCollisions(
               type: 'clearance-blocked',
               targetId: entry.wall.id,
               message: `Auszugszone vor "${item.name}" (${item.clearanceZoneCm} cm) ragt in Wand hinein.`,
+              messageKey: 'clearanceBlockedByWall',
+              messageParams: {
+                name: item.name,
+                clearanceCm: item.clearanceZoneCm!,
+              },
             });
             report.hasCollision = true;
           }
@@ -776,46 +1017,27 @@ function evaluateSingleLevelCollisions(
     }
 
     if (roofPlanes.length > 0) {
-      let maxOverflow = 0;
-      let worstCeilingY = maxCeilingCm;
-      let worstTopY = 0;
-      let worstSlopeId: string | null = null;
-
-      for (const obb of itemOBBs) {
-        const topY = obb.center.y + obb.halfSize.y;
-        const e = obb.rotation.elements;
-        const hx = obb.halfSize.x;
-        const hz = obb.halfSize.z;
-        const samplePts = [
-          { x: obb.center.x, z: obb.center.z },
-          { x: obb.center.x + hx * e[0] + hz * e[6], z: obb.center.z + hx * e[2] + hz * e[8] },
-          { x: obb.center.x - hx * e[0] + hz * e[6], z: obb.center.z - hx * e[2] + hz * e[8] },
-          { x: obb.center.x + hx * e[0] - hz * e[6], z: obb.center.z + hx * e[2] - hz * e[8] },
-          { x: obb.center.x - hx * e[0] - hz * e[6], z: obb.center.z - hx * e[2] - hz * e[8] },
-        ];
-        for (const pt of samplePts) {
-          const { ceilingYCm, limitingSlopeId } = getEffectiveCeilingHeightAt(
-            pt.x,
-            pt.z,
-            roofPlanes,
-            maxCeilingCm
-          );
-          const overflow = topY - ceilingYCm;
-          if (limitingSlopeId && overflow > EPSILON_CM && overflow > maxOverflow) {
-            maxOverflow = overflow;
-            worstCeilingY = ceilingYCm;
-            worstTopY = topY;
-            worstSlopeId = limitingSlopeId;
-          }
-        }
-      }
-
-      if (worstSlopeId && maxOverflow > EPSILON_CM) {
+      const exceedance = checkOBBsAgainstRoofSlopes(
+        itemOBBs,
+        roofPlanes,
+        maxCeilingCm
+      );
+      if (exceedance) {
+        const roundedOverflow = Math.round(exceedance.overflowCm);
+        const roundedTop = Math.round(exceedance.topYCm);
+        const roundedCeiling = Math.round(exceedance.ceilingYCm);
         report.issues.push({
           type: 'roof-slope-exceeded',
-          targetId: worstSlopeId,
-          overflowCm: Math.round(maxOverflow * 10) / 10,
-          message: `"${item.name}" ragt ${Math.round(maxOverflow)} cm in die Dachschräge (${Math.round(worstTopY)} cm > ${Math.round(worstCeilingY)} cm).`,
+          targetId: exceedance.slopeId,
+          overflowCm: Math.round(exceedance.overflowCm * 10) / 10,
+          message: `"${item.name}" ragt ${roundedOverflow} cm in die Dachschräge (${roundedTop} cm > ${roundedCeiling} cm).`,
+          messageKey: 'roofSlopeExceeded',
+          messageParams: {
+            name: item.name,
+            overflowCm: roundedOverflow,
+            topCm: roundedTop,
+            ceilingCm: roundedCeiling,
+          },
         });
         report.hasCollision = true;
       }
@@ -828,6 +1050,8 @@ function evaluateSingleLevelCollisions(
             type: 'fixture-blocked',
             targetId: fbox.fixtureId,
             message: formatFixtureCollisionMessage(item.name, fbox.type),
+            messageKey: getFixtureCollisionMessageKey(fbox.type),
+            messageParams: { name: item.name },
           });
           report.hasCollision = true;
         }
@@ -843,6 +1067,8 @@ function evaluateSingleLevelCollisions(
               type: 'opening-blocked',
               targetId: stEntry.stairId,
               message: `"${item.name}" blockiert Treppen- / Deckenöffnungsbereich.`,
+              messageKey: 'blocksStairOpening',
+              messageParams: { name: item.name },
             });
             report.hasCollision = true;
           }
@@ -854,13 +1080,13 @@ function evaluateSingleLevelCollisions(
   }
 
   // 4. Pairwise 3D OBB intersections between furniture items (tests each pair once)
-  const nFurniture = data.furniture.length;
+  const nFurniture = furniture.length;
   for (let i = 0; i < nFurniture; i++) {
-    const itemA = data.furniture[i];
+    const itemA = furniture[i];
     const obbsA = furnitureOBBs.get(itemA.id)!;
     const boxA = furnitureBoxes.get(itemA.id)!;
     for (let j = i + 1; j < nFurniture; j++) {
-      const itemB = data.furniture[j];
+      const itemB = furniture[j];
       if (!boxA.intersectsBox(furnitureBoxes.get(itemB.id)!)) continue;
       const obbsB = furnitureOBBs.get(itemB.id)!;
       const intersects = obbsA.some((obbA) =>
@@ -871,11 +1097,15 @@ function evaluateSingleLevelCollisions(
           type: 'furniture-intersection',
           targetId: itemB.id,
           message: `Kollidiert mit Möbelstück „${itemB.name}“.`,
+          messageKey: 'furnitureIntersection',
+          messageParams: { otherName: itemB.name },
         });
         reports[itemB.id].issues.push({
           type: 'furniture-intersection',
           targetId: itemA.id,
           message: `Kollidiert mit Möbelstück „${itemA.name}“.`,
+          messageKey: 'furnitureIntersection',
+          messageParams: { otherName: itemA.name },
         });
       }
     }

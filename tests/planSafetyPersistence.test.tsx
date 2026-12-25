@@ -1,0 +1,482 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import React from 'react';
+import ReactDOMServer from 'react-dom/server';
+import {
+  AUTOSAVE_BEFORE_SHARED_KEY,
+  AUTOSAVE_DELAY_MS,
+  AUTOSAVE_STORAGE_KEY,
+  adoptSharedPlan,
+  createAppPersistenceController,
+  enterSharedPlanSession,
+  getHasUserInteracted,
+  onPlanEditedInSession,
+  rememberPristinePlan,
+  resetAutosaveRestoreForTests,
+  returnToOwnPlan,
+  stripPlanHashFromUrl,
+  wouldClobberSavedPlan,
+} from '../src/store/autosave';
+import { adoptPlanFileIfBrowserHasOnlyExample } from '../src/store/planFile';
+import { useFloorplanStore } from '../src/store/useFloorplanStore';
+import { encodeFloorplanToUrlHash, decodeFloorplanFromUrlHash } from '../src/core/export/urlSnapshot';
+import { PRESET_FLOORPLANS } from '../src/core/presets';
+import { SharedPlanBanner } from '../src/App';
+import { setGlobalLanguage } from '../src/i18n/i18n';
+
+function createMemoryStorage(initial: Record<string, string> = {}) {
+  const map: Record<string, string> = { ...initial };
+  return {
+    map,
+    storage: {
+      getItem: vi.fn((key: string) => map[key] ?? null),
+      setItem: vi.fn((key: string, value: string) => {
+        map[key] = value;
+      }),
+      removeItem: vi.fn((key: string) => {
+        delete map[key];
+      }),
+    },
+  };
+}
+
+describe('Point 1 & Point 4: Shared-Plan Protection and Startup Load Hygiene', () => {
+  let genCounter = 1000;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setGlobalLanguage('de');
+    resetAutosaveRestoreForTests();
+    useFloorplanStore.getState().loadPreset('standard-55');
+    useFloorplanStore.setState({
+      undoStack: [],
+      redoStack: [],
+      canUndo: false,
+      canRedo: false,
+    });
+    rememberPristinePlan(useFloorplanStore.getState().exportJson());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    resetAutosaveRestoreForTests();
+  });
+
+  it('pure shared-plan state machine protects an existing own plan and strips hash appropriately', () => {
+    expect(stripPlanHashFromUrl('https://example.com/app/?x=1#plan=b64:abc')).toBe(
+      'https://example.com/app/?x=1'
+    );
+    expect(stripPlanHashFromUrl('https://example.com/#foo=1&plan=b64:abc&bar=2')).toBe(
+      'https://example.com/#foo=1&bar=2'
+    );
+
+    const protecting = enterSharedPlanSession('{"own":true}');
+    expect(protecting.mode).toBe('shared-protecting');
+    expect(protecting.showBanner).toBe(true);
+    expect(protecting.autosavePaused).toBe(true);
+
+    // Editing while protecting must NOT autosave and must NOT strip hash yet
+    const editWhileProtected = onPlanEditedInSession(protecting);
+    expect(editWhileProtected.shouldAutosave).toBe(false);
+    expect(editWhileProtected.shouldStripHash).toBe(false);
+
+    // Adopting backs up own plan, saves current, strips hash, resumes autosave
+    const adopted = adoptSharedPlan(protecting);
+    expect(adopted.backupOwnPlanJson).toBe('{"own":true}');
+    expect(adopted.shouldSaveCurrentPlan).toBe(true);
+    expect(adopted.shouldStripHash).toBe(true);
+    expect(adopted.nextState.autosavePaused).toBe(false);
+    expect(adopted.nextState.showBanner).toBe(false);
+
+    // Returning restores own plan, strips hash, resumes autosave
+    const returned = returnToOwnPlan(protecting);
+    expect(returned.restoreOwnPlanJson).toBe('{"own":true}');
+    expect(returned.shouldStripHash).toBe(true);
+    expect(returned.nextState.autosavePaused).toBe(false);
+    expect(returned.nextState.showBanner).toBe(false);
+
+    // Without an own plan: no banner, autosave active, hash stripped on first edit
+    const direct = enterSharedPlanSession(null);
+    expect(direct.mode).toBe('shared-direct');
+    expect(direct.showBanner).toBe(false);
+    expect(direct.autosavePaused).toBe(false);
+    const firstEdit = onPlanEditedInSession(direct);
+    expect(firstEdit.shouldAutosave).toBe(true);
+    expect(firstEdit.shouldStripHash).toBe(true);
+    expect(firstEdit.nextState.mode).toBe('normal');
+  });
+
+  it('Point 1: opening #plan= with an existing own plan pauses autosave, backs up on adopt, and restores on return', async () => {
+    // Prepare an own saved plan (empty-room) in localStorage
+    useFloorplanStore.getState().loadPreset('empty-room');
+    const ownPlanJson = useFloorplanStore.getState().exportJson();
+    // Reset store to standard-55 before simulating startup
+    useFloorplanStore.getState().loadPreset('standard-55');
+    useFloorplanStore.setState({ undoStack: [], redoStack: [], canUndo: false, canRedo: false });
+    rememberPristinePlan(useFloorplanStore.getState().exportJson());
+
+    const { map, storage } = createMemoryStorage({
+      [AUTOSAVE_STORAGE_KEY]: ownPlanJson,
+    });
+    vi.stubGlobal('localStorage', storage);
+
+    const sharedHash = await encodeFloorplanToUrlHash(
+      PRESET_FLOORPLANS['rectangular-room'].data
+    );
+    let currentHref = `https://planner.local/${sharedHash}`;
+    const stripCalls: string[] = [];
+
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: ++genCounter,
+      getLocationHash: () => {
+        const idx = currentHref.indexOf('#');
+        return idx >= 0 ? currentHref.slice(idx) : '';
+      },
+      stripPlanHash: () => {
+        currentHref = stripPlanHashFromUrl(currentHref);
+        stripCalls.push(currentHref);
+      },
+      decodeSharedHash: decodeFloorplanFromUrlHash,
+      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
+      writeLocalBackupBeforeShared: (json) =>
+        storage.setItem(AUTOSAVE_BEFORE_SHARED_KEY, json),
+      readPlanFile: async () => null,
+    });
+
+    await controller.start();
+
+    expect(controller.getSession().showBanner).toBe(true);
+    expect(controller.getSession().autosavePaused).toBe(true);
+    expect(useFloorplanStore.getState().canUndo).toBe(false);
+    // Editing the shared plan must NOT overwrite wohnung_autosave
+    useFloorplanStore.getState().addFurniture({
+      name: 'Shared Edit Chair',
+      category: 'living',
+      widthCm: 50,
+      heightCm: 80,
+      depthCm: 50,
+      x: 200,
+      z: 200,
+      elevationCm: 0,
+      rotationYDeg: 0,
+      color: '#cccccc',
+    });
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 100);
+    controller.flush();
+
+    expect(map[AUTOSAVE_STORAGE_KEY]).toBe(ownPlanJson);
+    expect(stripCalls).toHaveLength(0);
+
+    // Clicking "Adopt as my plan" backs up own plan, saves current stand, strips hash, resumes autosave
+    controller.handleAdoptSharedPlan();
+    expect(map[AUTOSAVE_BEFORE_SHARED_KEY]).toBe(ownPlanJson);
+    expect(map[AUTOSAVE_STORAGE_KEY]).toContain('Shared Edit Chair');
+    expect(currentHref).toBe('https://planner.local/');
+    expect(controller.getSession().showBanner).toBe(false);
+    expect(controller.getSession().autosavePaused).toBe(false);
+
+    // Subsequent edits now autosave normally
+    useFloorplanStore.getState().addFurniture({
+      name: 'After Adopt Lamp',
+      category: 'decor',
+      widthCm: 40,
+      heightCm: 150,
+      depthCm: 40,
+      x: 150,
+      z: 150,
+      elevationCm: 0,
+      rotationYDeg: 0,
+      color: '#ffffff',
+    });
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 10);
+    expect(map[AUTOSAVE_STORAGE_KEY]).toContain('After Adopt Lamp');
+
+    controller.dispose();
+  });
+
+  it('Point 1: clicking "Return to my plan" reloads own plan, strips hash, and resumes autosave without spurious save', async () => {
+    useFloorplanStore.getState().loadPreset('empty-room');
+    useFloorplanStore.getState().addFurniture({
+      name: 'Own Unique Shelf',
+      category: 'storage',
+      widthCm: 100,
+      heightCm: 180,
+      depthCm: 40,
+      x: 180,
+      z: 180,
+      elevationCm: 0,
+      rotationYDeg: 0,
+      color: '#aaaaaa',
+    });
+    const ownPlanJson = useFloorplanStore.getState().exportJson();
+
+    useFloorplanStore.getState().loadPreset('standard-55');
+    rememberPristinePlan(useFloorplanStore.getState().exportJson());
+
+    const { map, storage } = createMemoryStorage({
+      [AUTOSAVE_STORAGE_KEY]: ownPlanJson,
+    });
+    vi.stubGlobal('localStorage', storage);
+
+    const sharedHash = await encodeFloorplanToUrlHash(
+      PRESET_FLOORPLANS['rectangular-room'].data
+    );
+    let currentHref = `https://planner.local/${sharedHash}`;
+
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: ++genCounter,
+      getLocationHash: () => {
+        const idx = currentHref.indexOf('#');
+        return idx >= 0 ? currentHref.slice(idx) : '';
+      },
+      stripPlanHash: () => {
+        currentHref = stripPlanHashFromUrl(currentHref);
+      },
+      decodeSharedHash: decodeFloorplanFromUrlHash,
+      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
+      writeLocalBackupBeforeShared: (json) =>
+        storage.setItem(AUTOSAVE_BEFORE_SHARED_KEY, json),
+      readPlanFile: async () => null,
+    });
+
+    await controller.start();
+    storage.setItem.mockClear();
+
+    controller.handleReturnToOwnPlan();
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 50);
+
+    expect(
+      useFloorplanStore
+        .getState()
+        .furniture.some((f) => f.name === 'Own Unique Shelf')
+    ).toBe(true);
+    expect(useFloorplanStore.getState().canUndo).toBe(false);
+    expect(currentHref).toBe('https://planner.local/');
+    expect(controller.getSession().showBanner).toBe(false);
+    expect(controller.getSession().autosavePaused).toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(map[AUTOSAVE_STORAGE_KEY]).toBe(ownPlanJson);
+
+    controller.dispose();
+  });
+
+  it('Point 1: opening #plan= with NO own saved plan hides banner, autosaves normally, and strips hash on first edit', async () => {
+    const { map, storage } = createMemoryStorage();
+    vi.stubGlobal('localStorage', storage);
+
+    const sharedHash = await encodeFloorplanToUrlHash(
+      PRESET_FLOORPLANS['rectangular-room'].data
+    );
+    let currentHref = `https://planner.local/${sharedHash}`;
+
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: ++genCounter,
+      getLocationHash: () => {
+        const idx = currentHref.indexOf('#');
+        return idx >= 0 ? currentHref.slice(idx) : '';
+      },
+      stripPlanHash: () => {
+        currentHref = stripPlanHashFromUrl(currentHref);
+      },
+      decodeSharedHash: decodeFloorplanFromUrlHash,
+      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
+      writeLocalBackupBeforeShared: (json) =>
+        storage.setItem(AUTOSAVE_BEFORE_SHARED_KEY, json),
+      readPlanFile: async () => null,
+    });
+
+    await controller.start();
+    expect(controller.getSession().showBanner).toBe(false);
+    expect(controller.getSession().autosavePaused).toBe(false);
+    expect(currentHref).toContain('#plan=');
+
+    // First edit removes the hash and triggers normal autosave
+    useFloorplanStore.getState().addFurniture({
+      name: 'First Direct Edit',
+      category: 'living',
+      widthCm: 60,
+      heightCm: 60,
+      depthCm: 60,
+      x: 200,
+      z: 200,
+      elevationCm: 0,
+      rotationYDeg: 0,
+      color: '#ffffff',
+    });
+    expect(currentHref).toBe('https://planner.local/');
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 10);
+    expect(map[AUTOSAVE_STORAGE_KEY]).toContain('First Direct Edit');
+
+    controller.dispose();
+  });
+
+  it('Point 1: SharedPlanBanner renders exact localized notice and buttons in DE and EN', () => {
+    setGlobalLanguage('de');
+    const htmlDe = ReactDOMServer.renderToStaticMarkup(
+      React.createElement(SharedPlanBanner, {
+        visible: true,
+        onAdopt: () => {},
+        onReturn: () => {},
+      })
+    );
+    expect(htmlDe).toContain(
+      'Geteilter Plan geöffnet. Dein eigener Plan ist unverändert gespeichert.'
+    );
+    expect(htmlDe).toContain('Als meinen Plan übernehmen');
+    expect(htmlDe).toContain('Zurück zu meinem Plan');
+
+    setGlobalLanguage('en');
+    const htmlEn = ReactDOMServer.renderToStaticMarkup(
+      React.createElement(SharedPlanBanner, {
+        visible: true,
+        onAdopt: () => {},
+        onReturn: () => {},
+      })
+    );
+    expect(htmlEn).toContain('Shared plan opened.');
+    expect(htmlEn).toContain('Adopt as my plan');
+    expect(htmlEn).toContain('Return to my plan');
+
+    const hidden = ReactDOMServer.renderToStaticMarkup(
+      React.createElement(SharedPlanBanner, {
+        visible: false,
+        onAdopt: () => {},
+        onReturn: () => {},
+      })
+    );
+    expect(hidden).toBe('');
+  });
+
+  it('Point 4: startup load from localStorage does NOT mark user interacted, trigger autosave, or populate undoStack', async () => {
+    useFloorplanStore.getState().loadPreset('empty-room');
+    useFloorplanStore.getState().addFurniture({
+      name: 'Saved Sofa',
+      category: 'living',
+      widthCm: 180,
+      heightCm: 80,
+      depthCm: 90,
+      x: 200,
+      z: 200,
+      elevationCm: 0,
+      rotationYDeg: 0,
+      color: '#64748b',
+    });
+    const savedJson = useFloorplanStore.getState().exportJson();
+
+    // Reset to pristine example before simulating boot
+    useFloorplanStore.getState().loadPreset('standard-55');
+    useFloorplanStore.setState({ undoStack: [], redoStack: [], canUndo: false, canRedo: false });
+    const pristineJson = useFloorplanStore.getState().exportJson();
+    rememberPristinePlan(pristineJson);
+
+    const { storage } = createMemoryStorage({
+      [AUTOSAVE_STORAGE_KEY]: savedJson,
+    });
+    vi.stubGlobal('localStorage', storage);
+
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: ++genCounter,
+      getLocationHash: () => '',
+      stripPlanHash: () => {},
+      decodeSharedHash: decodeFloorplanFromUrlHash,
+      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
+      writeLocalBackupBeforeShared: () => {},
+      readPlanFile: async () => null,
+    });
+
+    await controller.start();
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 100);
+
+    expect(
+      useFloorplanStore.getState().furniture.some((f) => f.name === 'Saved Sofa')
+    ).toBe(true);
+    expect(getHasUserInteracted()).toBe(false);
+    expect(wouldClobberSavedPlan(savedJson, pristineJson)).toBe(true);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(useFloorplanStore.getState().undoStack).toHaveLength(0);
+    expect(useFloorplanStore.getState().canUndo).toBe(false);
+
+    controller.dispose();
+  });
+
+  it('Point 4: startup adoption from plan-file does NOT mark user interacted, trigger autosave, or create an undo step', async () => {
+    useFloorplanStore.getState().loadPreset('empty-room');
+    useFloorplanStore.getState().addFurniture({
+      name: 'From Plan File',
+      category: 'living',
+      widthCm: 140,
+      heightCm: 75,
+      depthCm: 80,
+      x: 200,
+      z: 200,
+      elevationCm: 0,
+      rotationYDeg: 0,
+      color: '#94a3b8',
+    });
+    const filePlanJson = useFloorplanStore.getState().exportJson();
+
+    useFloorplanStore.getState().loadPreset('standard-55');
+    useFloorplanStore.setState({ undoStack: [], redoStack: [], canUndo: false, canRedo: false });
+    const pristineJson = useFloorplanStore.getState().exportJson();
+    rememberPristinePlan(pristineJson);
+
+    const { storage } = createMemoryStorage();
+    vi.stubGlobal('localStorage', storage);
+
+    const saveSpy = vi.fn();
+    const adopted = await adoptPlanFileIfBrowserHasOnlyExample({
+      exportJson: () => useFloorplanStore.getState().exportJson(),
+      importJson: (json, opts) => useFloorplanStore.getState().importJson(json, opts),
+      save: saveSpy,
+      read: async () => filePlanJson,
+    });
+
+    expect(adopted).toBe(true);
+    expect(
+      useFloorplanStore.getState().furniture.some((f) => f.name === 'From Plan File')
+    ).toBe(true);
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(useFloorplanStore.getState().undoStack).toHaveLength(0);
+    expect(useFloorplanStore.getState().canUndo).toBe(false);
+    expect(getHasUserInteracted()).toBe(false);
+    expect(wouldClobberSavedPlan(filePlanJson, pristineJson)).toBe(true);
+
+    // Also test via full controller (subscriber attached before async read resolves)
+    useFloorplanStore.getState().loadPreset('standard-55');
+    useFloorplanStore.setState({ undoStack: [], redoStack: [], canUndo: false, canRedo: false });
+    rememberPristinePlan(useFloorplanStore.getState().exportJson());
+
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: ++genCounter,
+      getLocationHash: () => '',
+      stripPlanHash: () => {},
+      decodeSharedHash: decodeFloorplanFromUrlHash,
+      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
+      writeLocalBackupBeforeShared: () => {},
+      readPlanFile: async () => filePlanJson,
+    });
+
+    await controller.start();
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 100);
+
+    expect(
+      useFloorplanStore.getState().furniture.some((f) => f.name === 'From Plan File')
+    ).toBe(true);
+    expect(getHasUserInteracted()).toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(useFloorplanStore.getState().undoStack).toHaveLength(0);
+    expect(useFloorplanStore.getState().canUndo).toBe(false);
+
+    controller.dispose();
+  });
+});

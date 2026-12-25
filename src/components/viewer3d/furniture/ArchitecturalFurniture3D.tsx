@@ -67,6 +67,45 @@ export function sanitizeFurnitureColor(
   return color;
 }
 
+const IGNORED_FURNITURE_MODEL_FIELDS = new Set<keyof FurnitureItem>([
+  'x',
+  'z',
+  'rotationYDeg',
+  'snappedWallId',
+]);
+
+/**
+ * Custom React.memo comparator for ArchitecturalFurniture3D.
+ * Ignores world-transform placement fields (x, z, rotationYDeg, snappedWallId)
+ * because the inner 3D model is built purely in local coordinates.
+ */
+export function areArchitecturalFurniturePropsEqual(
+  prev: FurnitureModelProps,
+  next: FurnitureModelProps
+): boolean {
+  if (
+    Boolean(prev.hasCollision) !== Boolean(next.hasCollision) ||
+    Boolean(prev.isSelected) !== Boolean(next.isSelected)
+  ) {
+    return false;
+  }
+  const prevItem = prev.item;
+  const nextItem = next.item;
+  if (prevItem === nextItem) return true;
+
+  const keys = new Set<keyof FurnitureItem>([
+    ...(Object.keys(prevItem) as (keyof FurnitureItem)[]),
+    ...(Object.keys(nextItem) as (keyof FurnitureItem)[]),
+  ]);
+  for (const key of keys) {
+    if (IGNORED_FURNITURE_MODEL_FIELDS.has(key)) continue;
+    if (!Object.is(prevItem[key], nextItem[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const ArchitecturalFurniture3D: React.FC<FurnitureModelProps> = React.memo((props) => {
   const { item, hasCollision = false, isSelected = false } = props;
   const Model = FURNITURE_MODELS[resolveFurnitureVisual(item)];
@@ -98,4 +137,4 @@ export const ArchitecturalFurniture3D: React.FC<FurnitureModelProps> = React.mem
       )}
     </group>
   );
-});
+}, areArchitecturalFurniturePropsEqual);

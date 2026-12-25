@@ -1,6 +1,6 @@
 import { adoptOverlayImage } from '../core/overlayImageStore';
 import { isFurnitureVisualType } from '../core/furnitureVisual';
-import { normalizeLevels } from '../core/levels';
+import { createDefaultLevel, normalizeLevels } from '../core/levels';
 import { sanitizeWallSideFinish } from '../core/materials/wallFinishes';
 import {
   AreaRug,
@@ -533,7 +533,9 @@ export function parsePlanJson(jsonStr: string): ParsedPlan | null {
     ]);
     const stairs: Staircase[] = Array.isArray(parsed.stairs)
       ? (() => {
-          const validLevelIds = new Set((levels ?? []).map((l) => l.id));
+          const effectiveLevels = levels ?? [createDefaultLevel()];
+          const validLevelIds = new Set(effectiveLevels.map((l) => l.id));
+          const isSingleLevel = effectiveLevels.length === 1;
           const seenStairIds = new Set<string>();
           const out: Staircase[] = [];
           for (const st of parsed.stairs.slice(0, 100)) {
@@ -552,7 +554,7 @@ export function parsePlanJson(jsonStr: string): ParsedPlan | null {
             if (
               !validLevelIds.has(fromLevelId) ||
               !validLevelIds.has(toLevelId) ||
-              fromLevelId === toLevelId
+              (fromLevelId === toLevelId && !isSingleLevel)
             ) {
               continue;
             }

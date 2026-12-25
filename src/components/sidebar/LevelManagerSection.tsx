@@ -4,6 +4,7 @@ import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { useTranslation } from '../../i18n/useTranslation';
 import { ConfirmDialog } from '../layout/ConfirmDialog';
 import type { LevelViewMode } from '../../core/types';
+import { NumberField } from '../common/NumberField';
 
 export const LevelManagerSection: React.FC = () => {
   const { t } = useTranslation();
@@ -164,7 +165,7 @@ export const LevelManagerSection: React.FC = () => {
 
           {/* Active level properties */}
           {activeLevel && (
-            <div className="form-grid" style={{ marginBottom: 8 }}>
+            <div key={activeLevel.id} className="form-grid" style={{ marginBottom: 8 }}>
               <div className="form-field full">
                 <label htmlFor={idLevelName} className="form-label">{t('levels.nameLabel')}</label>
                 <input
@@ -179,34 +180,30 @@ export const LevelManagerSection: React.FC = () => {
               </div>
               <div className="form-field">
                 <label htmlFor={idCeilingHeight} className="form-label">{t('levels.ceilingHeightCm')}</label>
-                <input
+                <NumberField
                   id={idCeilingHeight}
-                  type="number"
                   min={150}
                   max={600}
                   step={5}
-                  className="number-input"
                   value={activeLevel.ceilingHeightCm}
-                  onChange={(e) =>
+                  onCommit={(val) =>
                     updateLevel(activeLevel.id, {
-                      ceilingHeightCm: Number(e.target.value),
+                      ceilingHeightCm: val,
                     })
                   }
                 />
               </div>
               <div className="form-field">
                 <label htmlFor={idSlabThickness} className="form-label">{t('levels.slabThicknessCm')}</label>
-                <input
+                <NumberField
                   id={idSlabThickness}
-                  type="number"
                   min={5}
                   max={100}
                   step={1}
-                  className="number-input"
                   value={activeLevel.slabThicknessCm}
-                  onChange={(e) =>
+                  onCommit={(val) =>
                     updateLevel(activeLevel.id, {
-                      slabThicknessCm: Number(e.target.value),
+                      slabThicknessCm: val,
                     })
                   }
                 />

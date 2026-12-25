@@ -92,11 +92,18 @@ export function checkWallFitCm(
 
   if (furniture.widthCm > geom.lengthCm + toleranceCm) {
     const diff = Number((furniture.widthCm - geom.lengthCm).toFixed(1));
+    const wallLengthCm = Math.round(geom.lengthCm);
     issues.push({
       type: 'wall-exceeded',
       overflowCm: diff,
       targetId: wall.id,
-      message: `Möbel (${furniture.widthCm} cm) ist ${diff} cm länger als die Wand (${Math.round(geom.lengthCm)} cm).`,
+      message: `Möbel (${furniture.widthCm} cm) ist ${diff} cm länger als die Wand (${wallLengthCm} cm).`,
+      messageKey: 'wallExceeded',
+      messageParams: {
+        widthCm: furniture.widthCm,
+        diffCm: diff,
+        wallLengthCm,
+      },
     });
   } else {
     if (minPosCm < -toleranceCm) {
@@ -106,6 +113,8 @@ export function checkWallFitCm(
         overflowCm: overflow,
         targetId: wall.startCornerId,
         message: `Ragt ${overflow} cm über die linke Wandecke hinaus.`,
+        messageKey: 'cornerOverflowLeft',
+        messageParams: { overflowCm: overflow },
       });
     }
     if (maxPosCm > geom.lengthCm + toleranceCm) {
@@ -115,6 +124,8 @@ export function checkWallFitCm(
         overflowCm: overflow,
         targetId: wall.endCornerId,
         message: `Ragt ${overflow} cm über die rechte Wandecke hinaus.`,
+        messageKey: 'cornerOverflowRight',
+        messageParams: { overflowCm: overflow },
       });
     }
   }
@@ -135,20 +146,44 @@ export function checkWallFitCm(
       const overlapCm = Number(
         (Math.min(maxPosCm, opEnd) - Math.max(minPosCm, opStart)).toFixed(1)
       );
+      const openingIssue: Pick<
+        CollisionIssue,
+        'message' | 'messageKey' | 'messageParams'
+      > =
+        op.type === 'door'
+          ? {
+              message: `Blockiert Türöffnung um ${overlapCm} cm.`,
+              messageKey: 'blocksDoorBy',
+              messageParams: { overlapCm },
+            }
+          : op.type === 'sliding-door'
+          ? {
+              message: `Blockiert Schiebetür um ${overlapCm} cm.`,
+              messageKey: 'blocksSlidingDoorBy',
+              messageParams: { overlapCm },
+            }
+          : op.type === 'passage'
+          ? {
+              message: `Blockiert Wanddurchbruch um ${overlapCm} cm.`,
+              messageKey: 'blocksPassageBy',
+              messageParams: { overlapCm },
+            }
+          : op.type === 'balcony-door'
+          ? {
+              message: `Blockiert Balkontür um ${overlapCm} cm.`,
+              messageKey: 'blocksBalconyDoorBy',
+              messageParams: { overlapCm },
+            }
+          : {
+              message: `Verdeckt Fenster (Brüstung ${op.sillHeightCm} cm) um ${overlapCm} cm.`,
+              messageKey: 'coversWindowBy',
+              messageParams: { sillHeightCm: op.sillHeightCm, overlapCm },
+            };
       issues.push({
         type: 'opening-blocked',
         overflowCm: overlapCm,
         targetId: op.id,
-        message:
-          op.type === 'door'
-            ? `Blockiert Türöffnung um ${overlapCm} cm.`
-            : op.type === 'sliding-door'
-            ? `Blockiert Schiebetür um ${overlapCm} cm.`
-            : op.type === 'passage'
-            ? `Blockiert Wanddurchbruch um ${overlapCm} cm.`
-            : op.type === 'balcony-door'
-            ? `Blockiert Balkontür um ${overlapCm} cm.`
-            : `Verdeckt Fenster (Brüstung ${op.sillHeightCm} cm) um ${overlapCm} cm.`,
+        ...openingIssue,
       });
     }
   }

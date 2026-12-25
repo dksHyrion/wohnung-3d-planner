@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { useFrame } from '@react-three/fiber';
+import { ThreeEvent, useFrame } from '@react-three/fiber';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import {
   WallMesh3D,
@@ -62,6 +62,7 @@ export interface WallGroup3DProps {
   sunDirToRoom?: { x: number; y: number; z: number };
   onSelectWall: (wallId: string) => void;
   onSelectOpening: (openingId: string) => void;
+  onCutawayChange?: () => void;
 }
 
 export const WallGroup3D = React.memo<WallGroup3DProps>(({
@@ -79,16 +80,35 @@ export const WallGroup3D = React.memo<WallGroup3DProps>(({
   sunDirToRoom,
   onSelectWall,
   onSelectOpening,
+  onCutawayChange,
 }) => {
   const storeShowDecor = useFloorplanStore((s) => s.showDecor);
   const effectiveShowDecor = showDecor ?? storeShowDecor;
   const [isCutaway, setIsCutaway] = useState(false);
   const lastCamRef = useRef({ x: NaN, y: NaN, z: NaN });
+  const glRef = useRef<THREE.WebGLRenderer | null>(null);
+  const invalidateRef = useRef<(() => void) | null>(null);
+  const didMountCutawayRef = useRef(false);
 
-  useFrame(({ camera, invalidate }) => {
+  useEffect(() => {
+    if (!didMountCutawayRef.current) {
+      didMountCutawayRef.current = true;
+      return;
+    }
+    if (glRef.current) {
+      glRef.current.shadowMap.needsUpdate = true;
+      invalidateRef.current?.();
+    }
+    onCutawayChange?.();
+  }, [isCutaway, onCutawayChange]);
+
+  useFrame(({ camera, gl, invalidate }) => {
+    glRef.current = gl;
+    invalidateRef.current = invalidate;
     if (!cutawayEnabled) {
       if (isCutaway) {
         setIsCutaway(false);
+        gl.shadowMap.needsUpdate = true;
         invalidate();
       }
       return;
@@ -107,6 +127,7 @@ export const WallGroup3D = React.memo<WallGroup3DProps>(({
     const nextCut = shouldCutawayWall(start, end, camera.position, roomCenter);
     if (nextCut !== isCutaway) {
       setIsCutaway(nextCut);
+      gl.shadowMap.needsUpdate = true;
       invalidate();
     }
   });
@@ -337,9 +358,14 @@ export const LevelGroup3D: React.FC<{
   onSelectWall: (id: string) => void;
   onSelectOpening: (id: string) => void;
   onSelectFixture: (id: string) => void;
-  onStartFurnitureDrag: (item: FurnitureItem, hitPoint: THREE.Vector3) => void;
+  onStartFurnitureDrag: (
+    item: FurnitureItem,
+    hitPoint: THREE.Vector3,
+    e?: ThreeEvent<PointerEvent>
+  ) => void;
   onStartRugDrag: (rug: AreaRug, hitPoint: THREE.Vector3) => void;
   onStartStairDrag: (stair: Staircase, hitPoint: THREE.Vector3) => void;
+  onCutawayChange?: () => void;
 }> = React.memo(function LevelGroup3D({
   level,
   allLevels,
@@ -369,6 +395,7 @@ export const LevelGroup3D: React.FC<{
   onStartFurnitureDrag,
   onStartRugDrag,
   onStartStairDrag,
+  onCutawayChange,
 }) {
   const cornerMap = useMemo(
     () => new Map<string, Corner>(corners.map((c) => [c.id, c])),
@@ -496,6 +523,7 @@ export const LevelGroup3D: React.FC<{
       {rugs.map((rug) => (
         <RugMesh3D
           key={rug.id}
+          rug={rug}
           widthCm={rug.widthCm}
           depthCm={rug.depthCm}
           x={rug.x}
@@ -503,7 +531,7 @@ export const LevelGroup3D: React.FC<{
           rotationYDeg={rug.rotationYDeg ?? 0}
           color={renderTheme === 'studio' ? rug.color : '#1e293b'}
           isSelected={selectedType === 'rug' && selectedId === rug.id}
-          onStartDrag={(pt) => onStartRugDrag(rug, pt)}
+          onStartDrag={onStartRugDrag}
         />
       ))}
 
@@ -528,6 +556,7 @@ export const LevelGroup3D: React.FC<{
             sunDirToRoom={sunDirToRoom}
             onSelectWall={onSelectWall}
             onSelectOpening={onSelectOpening}
+            onCutawayChange={onCutawayChange}
           />
         );
       })}

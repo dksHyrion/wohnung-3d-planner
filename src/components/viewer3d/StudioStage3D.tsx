@@ -3,15 +3,22 @@ import * as THREE from 'three';
 import {
   Environment,
   Lightformer,
-  ContactShadows,
   RoundedBox,
 } from '@react-three/drei';
-import { useFloorplanStore } from '../../store/useFloorplanStore';
+import {
+  useFloorplanStore,
+  type FloorplanState,
+} from '../../store/useFloorplanStore';
 import { interpolateMood } from '../../core/lighting/moodPresets';
 import { Corner, Wall, WallOpening } from '../../core/types';
 import { getWallGeometry } from '../../core/wallMath';
 import { openingLetsLightThrough } from '../../core/doorLeaf';
-import { computeEffectiveSunLight } from '../../core/windowLight';
+import type { SunLightDirection } from '../../core/windowLight';
+import {
+  computeFloorShadowSignature,
+  computePlinthShadowSignature,
+} from '../../core/shadowBakeThrottle';
+import { BakedContactShadows } from './BakedContactShadows';
 
 export const STUDIO_HEMISPHERE_SKY = '#e0f2fe';
 export const STUDIO_HEMISPHERE_GROUND = '#f0e6d8';
@@ -132,10 +139,67 @@ export function computeDominantWindowDirection(
   };
 }
 
+const selectFloorShadowSignature = (state: FloorplanState): string =>
+  computeFloorShadowSignature({
+    activeLevelId: state.activeLevelId,
+    levels: state.levels,
+    furniture: state.furniture,
+    corners: state.corners,
+    walls: state.walls,
+    openings: state.openings,
+    rugs: state.rugs,
+    stairs: state.stairs,
+    fixtures: state.fixtures,
+    roofSlopes: state.roofSlopes,
+    showDecor: state.showDecor,
+    cutawayEnabled: state.cutawayEnabled,
+    levelViewMode: state.levelViewMode,
+  });
+
+const FloorContactShadows: React.FC<{
+  position: [number, number, number];
+  scale: [number, number];
+  resolution: number;
+  far: number;
+  blur: number;
+  opacity: number;
+  cutawayRevision?: number;
+}> = React.memo(function FloorContactShadows({
+  position,
+  scale,
+  resolution,
+  far,
+  blur,
+  opacity,
+  cutawayRevision = 0,
+}) {
+  const storeSignature = useFloorplanStore(selectFloorShadowSignature);
+  const signature =
+    cutawayRevision > 0
+      ? `${storeSignature}|CR:${cutawayRevision}`
+      : storeSignature;
+  return (
+    <BakedContactShadows
+      name="floor-contact-shadows"
+      position={position}
+      scale={scale}
+      resolution={resolution}
+      far={far}
+      blur={blur}
+      opacity={opacity}
+      color="#292019"
+      frames={1}
+      signature={signature}
+    />
+  );
+});
+
 export interface StudioStage3DProps {
   roomBounds: RoomBounds;
   theme?: 'studio' | 'blueprint';
   elevationCm?: number;
+  effectiveSun?: SunLightDirection;
+  cutawayRevision?: number;
 }
 
 /**
@@ -151,15 +215,12 @@ export const StudioStage3D: React.FC<StudioStage3DProps> = ({
   roomBounds,
   theme,
   elevationCm = 0,
+  effectiveSun,
+  cutawayRevision = 0,
 }) => {
   const storeTheme = useFloorplanStore((s) => s.renderTheme);
   const timeOfDay = useFloorplanStore((s) => s.timeOfDay);
   const qualityMode = useFloorplanStore((s) => s.qualityMode);
-  const corners = useFloorplanStore((s) => s.corners);
-  const walls = useFloorplanStore((s) => s.walls);
-  const openings = useFloorplanStore((s) => s.openings);
-  const furniture = useFloorplanStore((s) => s.furniture);
-  const alignSunWithWindows = useFloorplanStore((s) => s.alignSunWithWindows);
   const bounceLightRef = useRef<THREE.DirectionalLight>(null);
   const activeTheme = theme ?? storeTheme;
   const isStudio = activeTheme === 'studio';
@@ -182,35 +243,39 @@ export const StudioStage3D: React.FC<StudioStage3DProps> = ({
   const rawContactScale = Math.max(1600, shadowHalfSize * 2);
   const contactScale = Math.ceil(rawContactScale / 200) * 200;
 
-  const sunDist = 1800;
-  const effectiveSun = useMemo(
-    () =>
-      computeEffectiveSunLight({
-        corners,
-        walls,
-        openings,
-        roomCenter: { cx: roomBounds.cx, cz: roomBounds.cz },
-        sunElevationDeg: mood.sunElevationDeg,
-        sunAzimuthDeg: mood.sunAzimuthDeg,
-        alignSunWithWindows: isStudio && alignSunWithWindows,
-        sunDistance: sunDist,
-      }),
-    [
-      corners,
-      walls,
-      openings,
-      roomBounds.cx,
-      roomBounds.cz,
-      mood.sunElevationDeg,
-      mood.sunAzimuthDeg,
-      isStudio,
-      alignSunWithWindows,
-      sunDist,
-    ]
+  const floorShadowPosition = useMemo<[number, number, number]>(
+    () => [roomBounds.cx, elevationCm + 0.05, roomBounds.cz],
+    [roomBounds.cx, elevationCm, roomBounds.cz]
+  );
+  const floorShadowScale = useMemo<[number, number]>(
+    () => [
+      Math.ceil((spanX + 160) / 50) * 50,
+      Math.ceil((spanZ + 160) / 50) * 50,
+    ],
+    [spanX, spanZ]
+  );
+  const plinthShadowPosition = useMemo<[number, number, number]>(
+    () => [roomBounds.cx, -20.6, roomBounds.cz],
+    [roomBounds.cx, roomBounds.cz]
+  );
+  const plinthShadowSignature = useMemo(
+    () => computePlinthShadowSignature(roomBounds, isBeauty),
+    [roomBounds, isBeauty]
   );
 
+  const fallbackSunPosition = useMemo<[number, number, number]>(() => {
+    const sunDist = 1800;
+    const elevRad = (mood.sunElevationDeg * Math.PI) / 180;
+    const azimRad = (mood.sunAzimuthDeg * Math.PI) / 180;
+    return [
+      roomBounds.cx + sunDist * Math.cos(elevRad) * Math.sin(azimRad),
+      Math.max(20, sunDist * Math.sin(elevRad)),
+      roomBounds.cz + sunDist * Math.cos(elevRad) * Math.cos(azimRad),
+    ];
+  }, [roomBounds.cx, roomBounds.cz, mood.sunElevationDeg, mood.sunAzimuthDeg]);
+
   const effectiveSunPosition: [number, number, number] = isStudio
-    ? effectiveSun.sunPosition
+    ? (effectiveSun?.sunPosition ?? fallbackSunPosition)
     : [roomBounds.cx + 500, 750, roomBounds.cz + 400];
 
   useEffect(() => {
@@ -345,19 +410,14 @@ export const StudioStage3D: React.FC<StudioStage3DProps> = ({
 
       {/* Floor-Level Contact Shadows directly under furniture on the active floor */}
       {isStudio && (
-        <ContactShadows
-          key={`cs-${elevationCm}-${walls.length}-${furniture.length}-${furniture
-            .map((f) => `${Math.round(f.x / 5)},${Math.round(f.z / 5)},${Math.round(f.rotationYDeg / 15)}`)
-            .join('|')}`}
-          name="floor-contact-shadows"
-          position={[roomBounds.cx, elevationCm + 0.05, roomBounds.cz]}
-          scale={[Math.ceil((spanX + 160) / 50) * 50, Math.ceil((spanZ + 160) / 50) * 50]}
+        <FloorContactShadows
+          position={floorShadowPosition}
+          scale={floorShadowScale}
           resolution={isBeauty ? 1024 : 512}
           far={isBeauty ? 100 : 80}
           blur={isBeauty ? 2.4 : 3.2}
           opacity={isBeauty ? 0.68 : 0.42}
-          color="#292019"
-          frames={1}
+          cutawayRevision={cutawayRevision}
         />
       )}
 
@@ -397,8 +457,8 @@ export const StudioStage3D: React.FC<StudioStage3DProps> = ({
 
       {/* Soft architectural contact shadows & ambient occlusion beneath the plinth */}
       {isStudio && (
-        <ContactShadows
-          position={[roomBounds.cx, -20.6, roomBounds.cz]}
+        <BakedContactShadows
+          position={plinthShadowPosition}
           opacity={isBeauty ? 0.55 : 0.32}
           blur={isBeauty ? 1.8 : 2.2}
           scale={contactScale}
@@ -406,6 +466,7 @@ export const StudioStage3D: React.FC<StudioStage3DProps> = ({
           resolution={isBeauty ? 512 : 256}
           color="#1e293b"
           frames={1}
+          signature={plinthShadowSignature}
         />
       )}
     </group>

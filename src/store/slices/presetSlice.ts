@@ -77,7 +77,7 @@ export function createPresetSlice(deps: StoreDeps): PresetActions {
             levels: state.levels,
             stairs: state.stairs,
           },
-          { immediate: true }
+          { immediate: true, levelId: state.activeLevelId }
         )
         .then((res) => {
           if (!res || !get().showPassageHeatmap) return;

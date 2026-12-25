@@ -211,4 +211,67 @@ describe('Sprint 13C: Store stairSlice & StairInspector SSR', () => {
     expect(useFloorplanStore.getState().stairs).toHaveLength(0);
     expect(useFloorplanStore.getState().selectedId).toBeNull();
   });
+
+  it('clears optional stair overrides (riserCount, landingLengthCm, turnDirection, color) when patched with undefined while preserving omitted fields', () => {
+    const ogId = useFloorplanStore.getState().addLevel({
+      name: '1. OG',
+      direction: 'above',
+      copyFromLevelId: DEFAULT_LEVEL_ID,
+    });
+
+    const stairId = useFloorplanStore.getState().addStair({
+      fromLevelId: DEFAULT_LEVEL_ID,
+      toLevelId: ogId,
+      type: 'l-shaped',
+      x: 220,
+      z: 200,
+      riserCount: 12,
+      landingLengthCm: 135,
+      turnDirection: 'left',
+      color: '#94a3b8',
+    });
+
+    let stair = useFloorplanStore.getState().stairs.find((s) => s.id === stairId)!;
+    expect(stair.riserCount).toBe(12);
+    expect(stair.landingLengthCm).toBe(135);
+    expect(stair.turnDirection).toBe('left');
+    expect(stair.color).toBe('#94a3b8');
+
+    // Patching an unrelated field MUST preserve optional overrides
+    useFloorplanStore.getState().updateStair(stairId, { widthCm: 115 });
+    stair = useFloorplanStore.getState().stairs.find((s) => s.id === stairId)!;
+    expect(stair.widthCm).toBe(115);
+    expect(stair.riserCount).toBe(12);
+    expect(stair.landingLengthCm).toBe(135);
+
+    // Explicitly passing riserCount: undefined clears it back to auto
+    useFloorplanStore.getState().updateStair(stairId, { riserCount: undefined });
+    stair = useFloorplanStore.getState().stairs.find((s) => s.id === stairId)!;
+    expect(stair.riserCount).toBeUndefined();
+    expect('riserCount' in stair).toBe(false);
+    expect(stair.landingLengthCm).toBe(135);
+
+    // Geometry now computes auto riserCount from floor rise instead of 12
+    const levels = useFloorplanStore.getState().levels;
+    const geom = computeStairGeometry(
+      stair,
+      levels.find((l) => l.id === stair.fromLevelId),
+      levels.find((l) => l.id === stair.toLevelId)
+    );
+    expect(geom.riserCount).toBe(15);
+
+    // Explicitly passing landingLengthCm / turnDirection / color as undefined clears them too
+    useFloorplanStore.getState().updateStair(stairId, {
+      landingLengthCm: undefined,
+      turnDirection: undefined,
+      color: undefined,
+    });
+    stair = useFloorplanStore.getState().stairs.find((s) => s.id === stairId)!;
+    expect(stair.landingLengthCm).toBeUndefined();
+    expect('landingLengthCm' in stair).toBe(false);
+    expect(stair.turnDirection).toBeUndefined();
+    expect('turnDirection' in stair).toBe(false);
+    expect(stair.color).toBeUndefined();
+    expect('color' in stair).toBe(false);
+  });
 });

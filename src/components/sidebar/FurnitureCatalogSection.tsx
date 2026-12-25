@@ -28,11 +28,12 @@ export interface FurnitureCatalogSectionProps {
   onAddTemplate: (template: CatalogFurnitureTemplate) => void;
 }
 
-export const FurnitureCatalogSection: React.FC<FurnitureCatalogSectionProps> = ({
-  catalog,
-  initialFilter = 'all',
-  onAddTemplate,
-}) => {
+export const FurnitureCatalogSection = React.memo<FurnitureCatalogSectionProps>(
+  function FurnitureCatalogSection({
+    catalog,
+    initialFilter = 'all',
+    onAddTemplate,
+  }) {
   const { t, language } = useTranslation();
   const [catalogFilter, setCatalogFilter] =
     useState<CatalogFilterTab>(initialFilter);
@@ -171,4 +172,4 @@ export const FurnitureCatalogSection: React.FC<FurnitureCatalogSectionProps> = (
       </div>
     </section>
   );
-};
+});

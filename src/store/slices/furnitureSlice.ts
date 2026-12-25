@@ -16,6 +16,7 @@ export type FurnitureActions = Pick<
   | 'moveFurniture'
   | 'moveSelectedFurniture'
   | 'rotateSelectedFurniture'
+  | 'duplicateFurniture'
   | 'removeFurniture'
   | 'removeSelectedFurniture'
   | 'toggleFurnitureRealStatus'
@@ -112,6 +113,75 @@ export function propagateAttachedChildren(
   return currentAfter;
 }
 
+const CARRIER_TOP_TOLERANCE_CM = 1;
+
+function resolveDetachedElevationCm(
+  item: FurnitureItem,
+  carrier: FurnitureItem
+): number {
+  const carrierTop = carrier.elevationCm + carrier.heightCm;
+  if (Math.abs(item.elevationCm - carrierTop) <= CARRIER_TOP_TOLERANCE_CM) {
+    return Math.max(0, Number(carrier.elevationCm.toFixed(2)));
+  }
+  return item.elevationCm;
+}
+
+function resolveLandingElevationOnRemoval(
+  item: FurnitureItem,
+  removeSet: Set<string>,
+  byId: Map<string, FurnitureItem>
+): number {
+  let current = item;
+  let landingElevation = item.elevationCm;
+  const visited = new Set<string>([item.id]);
+
+  while (current.attachedToId && removeSet.has(current.attachedToId)) {
+    const parent = byId.get(current.attachedToId);
+    if (!parent || visited.has(parent.id)) break;
+    visited.add(parent.id);
+
+    const parentTop = parent.elevationCm + parent.heightCm;
+    if (Math.abs(current.elevationCm - parentTop) > CARRIER_TOP_TOLERANCE_CM) {
+      break;
+    }
+    landingElevation = Math.max(0, Number(parent.elevationCm.toFixed(2)));
+    current = parent;
+  }
+
+  return landingElevation;
+}
+
+function removeFurnitureWithDrop(
+  beforeList: FurnitureItem[],
+  removeSet: Set<string>
+): FurnitureItem[] {
+  const byId = new Map(beforeList.map((f) => [f.id, f]));
+  const droppedIds: string[] = [];
+
+  let nextList = beforeList
+    .filter((f) => !removeSet.has(f.id))
+    .map((f) => {
+      if (!f.attachedToId || !removeSet.has(f.attachedToId)) {
+        return f;
+      }
+      const nextElevation = resolveLandingElevationOnRemoval(f, removeSet, byId);
+      if (Math.abs(nextElevation - f.elevationCm) > 1e-6) {
+        droppedIds.push(f.id);
+      }
+      return {
+        ...f,
+        attachedToId: null,
+        elevationCm: nextElevation,
+      };
+    });
+
+  for (const droppedId of droppedIds) {
+    nextList = propagateAttachedChildren(beforeList, nextList, droppedId);
+  }
+
+  return nextList;
+}
+
 export function createFurnitureSlice(deps: StoreDeps): FurnitureActions {
   const { setWithCollisions, get, generateId } = deps;
 
@@ -165,13 +235,19 @@ export function createFurnitureSlice(deps: StoreDeps): FurnitureActions {
 
         if (
           patch.attachedToId !== undefined &&
-          patch.attachedToId !== null &&
           patch.attachedToId !== f.attachedToId &&
           patch.elevationCm === undefined
         ) {
-          const parent = state.furniture.find((p) => p.id === patch.attachedToId);
-          if (parent) {
-            nextElevation = Number((parent.elevationCm + parent.heightCm).toFixed(2));
+          if (patch.attachedToId !== null) {
+            const parent = state.furniture.find((p) => p.id === patch.attachedToId);
+            if (parent) {
+              nextElevation = Number((parent.elevationCm + parent.heightCm).toFixed(2));
+            }
+          } else if (f.attachedToId) {
+            const prevParent = state.furniture.find((p) => p.id === f.attachedToId);
+            if (prevParent) {
+              nextElevation = resolveDetachedElevationCm(f, prevParent);
+            }
           }
         }
 
@@ -348,13 +424,55 @@ export function createFurnitureSlice(deps: StoreDeps): FurnitureActions {
       setWithCollisions({ furniture, activeAlignmentGuides: [] }, recordHistory);
     },
 
+    duplicateFurniture: (furnitureIds, options) => {
+      if (furnitureIds.length === 0) return [];
+      const offsetXCm = options?.offsetXCm ?? 20;
+      const offsetZCm = options?.offsetZCm ?? 20;
+      const state = get();
+      const idSet = new Set(furnitureIds);
+      const sources = state.furniture.filter((f) => idSet.has(f.id));
+      if (sources.length === 0) return [];
+
+      const idMap = new Map<string, string>();
+      for (const source of sources) {
+        idMap.set(source.id, generateId('f'));
+      }
+
+      const clones: FurnitureItem[] = sources.map((source) => {
+        const newId = idMap.get(source.id)!;
+        const nextAttachedToId =
+          source.attachedToId && idMap.has(source.attachedToId)
+            ? idMap.get(source.attachedToId)!
+            : source.attachedToId;
+        return {
+          ...source,
+          id: newId,
+          x: Number((source.x + offsetXCm).toFixed(2)),
+          z: Number((source.z + offsetZCm).toFixed(2)),
+          snappedWallId: null,
+          attachedToId: nextAttachedToId,
+        };
+      });
+
+      const newIds = clones.map((c) => c.id);
+      setWithCollisions({
+        furniture: [...state.furniture, ...clones],
+        selectedId: newIds[0] ?? null,
+        selectedIds: newIds,
+        selectedType: 'furniture',
+        selectedRoomId: null,
+        activeAlignmentGuides: [],
+      });
+
+      return newIds;
+    },
+
     removeFurniture: (furnitureId) => {
       const state = get();
-      const furniture = state.furniture
-        .filter((f) => f.id !== furnitureId)
-        .map((f) =>
-          f.attachedToId === furnitureId ? { ...f, attachedToId: null } : f
-        );
+      const furniture = removeFurnitureWithDrop(
+        state.furniture,
+        new Set([furnitureId])
+      );
       const nextIds =
         state.selectedType === 'furniture'
           ? state.selectedIds.filter((id) => id !== furnitureId)
@@ -380,13 +498,7 @@ export function createFurnitureSlice(deps: StoreDeps): FurnitureActions {
       if (furnitureIds.length === 0) return;
       const state = get();
       const removeSet = new Set(furnitureIds);
-      const furniture = state.furniture
-        .filter((f) => !removeSet.has(f.id))
-        .map((f) =>
-          f.attachedToId && removeSet.has(f.attachedToId)
-            ? { ...f, attachedToId: null }
-            : f
-        );
+      const furniture = removeFurnitureWithDrop(state.furniture, removeSet);
       setWithCollisions({
         furniture,
         selectedId: null,

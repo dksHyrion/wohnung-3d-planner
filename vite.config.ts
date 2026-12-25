@@ -36,7 +36,8 @@ export default defineConfig({
           }
           if (
             id.includes('node_modules/postprocessing') ||
-            id.includes('node_modules/@react-three/postprocessing')
+            id.includes('node_modules/@react-three/postprocessing') ||
+            id.includes('node_modules/n8ao')
           ) {
             return 'postprocessing';
           }

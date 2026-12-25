@@ -114,7 +114,7 @@ describe('Phase 2: Procedural PBR Textures, Zoned Area Rugs & Floorings', () => 
 
   describe('RugMesh3D Component', () => {
     it('exports RugMesh3D component and dimension constants', () => {
-      expect(typeof RugMesh3D).toBe('function');
+      expect(['function', 'object']).toContain(typeof RugMesh3D);
       expect(RUG_HEIGHT_CM).toBe(0.8);
       expect(RUG_ELEVATION_Y_CM).toBe(0.2);
     });

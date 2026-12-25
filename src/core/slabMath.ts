@@ -95,7 +95,7 @@ export function computeLevelSlabs(params: {
     }
 
     const arrivingStairHoles = params.stairs
-      .filter((s) => s.toLevelId === level.id)
+      .filter((s) => s.toLevelId === level.id && s.fromLevelId !== s.toLevelId)
       .map((s) =>
         computeStairGeometry(
           s,

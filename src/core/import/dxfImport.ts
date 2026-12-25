@@ -1,6 +1,7 @@
 import type { FloorplanData } from '../types';
 import {
   buildWallGraphFromSegments,
+  extractWallSegmentsFromPolygon,
   type RawWallSegment,
 } from './importTopology';
 
@@ -177,23 +178,9 @@ export function parseDxfFloorplan(
         }
         i++;
       }
-      for (let k = 0; k + 1 < pts.length; k++) {
-        rawSegments.push({
-          layer,
-          x1: pts[k].x * scale,
-          z1: -pts[k].y * scale,
-          x2: pts[k + 1].x * scale,
-          z2: -pts[k + 1].y * scale,
-        });
-      }
-      if (closed && pts.length >= 3) {
-        rawSegments.push({
-          layer,
-          x1: pts[pts.length - 1].x * scale,
-          z1: -pts[pts.length - 1].y * scale,
-          x2: pts[0].x * scale,
-          z2: -pts[0].y * scale,
-        });
+      const ptsCm = pts.map((pt) => ({ x: pt.x * scale, z: -pt.y * scale }));
+      for (const seg of extractWallSegmentsFromPolygon(ptsCm, closed)) {
+        rawSegments.push({ layer, ...seg });
       }
       continue;
     }
@@ -231,23 +218,9 @@ export function parseDxfFloorplan(
         }
         break;
       }
-      for (let k = 0; k + 1 < pts.length; k++) {
-        rawSegments.push({
-          layer,
-          x1: pts[k].x * scale,
-          z1: -pts[k].y * scale,
-          x2: pts[k + 1].x * scale,
-          z2: -pts[k + 1].y * scale,
-        });
-      }
-      if (closed && pts.length >= 3) {
-        rawSegments.push({
-          layer,
-          x1: pts[pts.length - 1].x * scale,
-          z1: -pts[pts.length - 1].y * scale,
-          x2: pts[0].x * scale,
-          z2: -pts[0].y * scale,
-        });
+      const ptsCm = pts.map((pt) => ({ x: pt.x * scale, z: -pt.y * scale }));
+      for (const seg of extractWallSegmentsFromPolygon(ptsCm, closed)) {
+        rawSegments.push({ layer, ...seg });
       }
       continue;
     }

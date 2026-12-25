@@ -33,6 +33,7 @@ export type GeometryActions = Pick<
   | 'moveFurniture'
   | 'moveSelectedFurniture'
   | 'rotateSelectedFurniture'
+  | 'duplicateFurniture'
   | 'removeFurniture'
   | 'removeSelectedFurniture'
   | 'toggleFurnitureRealStatus'

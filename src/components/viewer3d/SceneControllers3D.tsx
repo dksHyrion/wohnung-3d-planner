@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { getEntityLevelId } from '../../core/levels';
 import { computeVariantDiff } from '../../core/layoutVariants';
+import { markScene3DReady } from '../../core/scene3dReady';
 import type { AreaRug, FlooringType } from '../../core/types';
 
 declare global {
@@ -61,7 +62,7 @@ export const getFloorMaterialProps = (
 });
 
 export const DemandRenderController: React.FC = () => {
-  const { invalidate, controls } = useThree();
+  const { gl, invalidate, controls } = useThree();
 
   useEffect(() => {
     invalidate();
@@ -77,11 +78,22 @@ export const DemandRenderController: React.FC = () => {
     if (!controls || !('addEventListener' in controls)) return;
     const orbit = controls as unknown as OrbitControlsLike;
     const onChange = () => invalidate();
+    const onStart = () => {
+      gl.shadowMap.autoUpdate = false;
+    };
+    const onEnd = () => {
+      gl.shadowMap.autoUpdate = true;
+    };
     orbit.addEventListener('change', onChange);
+    orbit.addEventListener('start', onStart);
+    orbit.addEventListener('end', onEnd);
     return () => {
       orbit.removeEventListener('change', onChange);
+      orbit.removeEventListener('start', onStart);
+      orbit.removeEventListener('end', onEnd);
+      gl.shadowMap.autoUpdate = true;
     };
-  }, [controls, invalidate]);
+  }, [controls, gl, invalidate]);
 
   return null;
 };
@@ -90,7 +102,7 @@ export const RendererConfigController: React.FC<{
   isBeauty: boolean;
   exposure: number;
 }> = ({ isBeauty, exposure }) => {
-  const { gl, scene, camera } = useThree();
+  const { gl, scene, camera, invalidate } = useThree();
   useEffect(() => {
     gl.toneMapping = isBeauty ? THREE.NoToneMapping : THREE.AgXToneMapping;
     gl.toneMappingExposure = exposure;
@@ -122,6 +134,7 @@ export const RendererConfigController: React.FC<{
         console.error('Failed to capture snapshot in render listener:', err);
       } finally {
         gl.toneMapping = prevToneMapping;
+        invalidate();
       }
     };
 
@@ -129,7 +142,7 @@ export const RendererConfigController: React.FC<{
     return () => {
       window.removeEventListener('wohnung-capture-snapshot', handleSnapshotRequest);
     };
-  }, [gl, scene, camera, isBeauty, exposure]);
+  }, [gl, scene, camera, invalidate, isBeauty, exposure]);
   return null;
 };
 
@@ -183,6 +196,41 @@ export const Export3DBridge: React.FC<{
       window.removeEventListener('wohnung-export-3d', handleExport3d);
     };
   }, [exportRootRef]);
+
+  return null;
+};
+
+export const Scene3DReadyReporter: React.FC = () => {
+  const invalidate = useThree((s) => s.invalidate);
+  const mountedRef = useRef(false);
+  const reportedRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    reportedRef.current = false;
+    invalidate();
+    return () => {
+      mountedRef.current = false;
+      reportedRef.current = false;
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      markScene3DReady(false);
+    };
+  }, [invalidate]);
+
+  useFrame(() => {
+    if (!mountedRef.current || reportedRef.current) return;
+    reportedRef.current = true;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      if (mountedRef.current) {
+        markScene3DReady(true);
+      }
+    });
+  });
 
   return null;
 };

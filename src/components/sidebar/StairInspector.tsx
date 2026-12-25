@@ -4,6 +4,7 @@ import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { useTranslation } from '../../i18n/useTranslation';
 import { computeStairGeometry } from '../../core/stairsMath';
 import type { Staircase, StaircaseType } from '../../core/types';
+import { NumberField } from '../common/NumberField';
 
 export const StairInspector: React.FC<{ selectedStair: Staircase }> = ({
   selectedStair,
@@ -120,17 +121,16 @@ export const StairInspector: React.FC<{ selectedStair: Staircase }> = ({
 
         <div className="form-field">
           <label htmlFor={`stair-width-${selectedStair.id}`} className="form-label">{t('stairs.widthCm')}</label>
-          <input
+          <NumberField
             id={`stair-width-${selectedStair.id}`}
-            type="number"
             min={60}
             max={250}
             step={5}
-            className="number-input"
+            maxDecimals={1}
             value={selectedStair.widthCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateStair(selectedStair.id, {
-                widthCm: Number(e.target.value),
+                widthCm: val,
               })
             }
           />
@@ -138,17 +138,16 @@ export const StairInspector: React.FC<{ selectedStair: Staircase }> = ({
 
         <div className="form-field">
           <label htmlFor={`stair-tread-${selectedStair.id}`} className="form-label">{t('stairs.treadDepthCm')}</label>
-          <input
+          <NumberField
             id={`stair-tread-${selectedStair.id}`}
-            type="number"
             min={18}
             max={40}
             step={1}
-            className="number-input"
+            maxDecimals={1}
             value={selectedStair.treadDepthCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateStair(selectedStair.id, {
-                treadDepthCm: Number(e.target.value),
+                treadDepthCm: val,
               })
             }
           />
@@ -156,18 +155,22 @@ export const StairInspector: React.FC<{ selectedStair: Staircase }> = ({
 
         <div className="form-field">
           <label htmlFor={`stair-risers-${selectedStair.id}`} className="form-label">{t('stairs.riserCount')}</label>
-          <input
+          <NumberField
             id={`stair-risers-${selectedStair.id}`}
-            type="number"
             min={3}
             max={40}
             step={1}
+            stepFallbackValue={geom.riserCount}
             placeholder={String(geom.riserCount)}
-            className="number-input"
-            value={selectedStair.riserCount ?? ''}
-            onChange={(e) =>
+            value={selectedStair.riserCount}
+            onCommit={(val) =>
               updateStair(selectedStair.id, {
-                riserCount: e.target.value ? Number(e.target.value) : undefined,
+                riserCount: val,
+              })
+            }
+            onClear={() =>
+              updateStair(selectedStair.id, {
+                riserCount: undefined,
               })
             }
           />
@@ -175,15 +178,14 @@ export const StairInspector: React.FC<{ selectedStair: Staircase }> = ({
 
         <div className="form-field">
           <label htmlFor={`stair-rot-${selectedStair.id}`} className="form-label">{t('stairs.rotationDeg')}</label>
-          <input
+          <NumberField
             id={`stair-rot-${selectedStair.id}`}
-            type="number"
             step={15}
-            className="number-input"
+            maxDecimals={1}
             value={selectedStair.rotationYDeg}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateStair(selectedStair.id, {
-                rotationYDeg: Number(e.target.value),
+                rotationYDeg: val,
               })
             }
           />
@@ -209,17 +211,17 @@ export const StairInspector: React.FC<{ selectedStair: Staircase }> = ({
             </div>
             <div className="form-field">
               <label htmlFor={`stair-landing-${selectedStair.id}`} className="form-label">{t('stairs.landingLengthCm')}</label>
-              <input
+              <NumberField
                 id={`stair-landing-${selectedStair.id}`}
-                type="number"
                 min={60}
                 max={250}
                 step={5}
-                className="number-input"
+                maxDecimals={1}
+                isDerived={selectedStair.landingLengthCm === undefined}
                 value={selectedStair.landingLengthCm ?? selectedStair.widthCm}
-                onChange={(e) =>
+                onCommit={(val) =>
                   updateStair(selectedStair.id, {
-                    landingLengthCm: Number(e.target.value),
+                    landingLengthCm: val,
                   })
                 }
               />

@@ -44,6 +44,11 @@ export const KeyboardShortcutsDialog: React.FC = () => {
         { keys: [t('dialogs.shortcuts.keys.ctrlOrCmd'), 'Z'], description: t('dialogs.shortcuts.items.undo') },
         { keys: [t('dialogs.shortcuts.keys.ctrlOrCmd'), 'Y'], description: t('dialogs.shortcuts.items.redo') },
         { keys: [t('dialogs.shortcuts.keys.ctrlOrCmd'), t('dialogs.shortcuts.keys.shift'), 'Z'], description: t('dialogs.shortcuts.items.redoAlt') },
+        { keys: [t('dialogs.shortcuts.keys.arrowKeys')], description: t('dialogs.shortcuts.items.nudge1cm') },
+        { keys: [t('dialogs.shortcuts.keys.shift'), t('dialogs.shortcuts.keys.arrowKeys')], description: t('dialogs.shortcuts.items.nudge10cm') },
+        { keys: [t('dialogs.shortcuts.keys.rKey')], description: t('dialogs.shortcuts.items.rotate90') },
+        { keys: [t('dialogs.shortcuts.keys.shift'), t('dialogs.shortcuts.keys.rKey')], description: t('dialogs.shortcuts.items.rotate15') },
+        { keys: [t('dialogs.shortcuts.keys.ctrlOrCmd'), t('dialogs.shortcuts.keys.dKey')], description: t('dialogs.shortcuts.items.duplicateSelected') },
         { keys: [t('dialogs.shortcuts.keys.deleteOrBackspace')], description: t('dialogs.shortcuts.items.deleteSelected') },
         { keys: [t('dialogs.shortcuts.keys.esc')], description: t('dialogs.shortcuts.items.cancelOrDeselect') },
       ],
@@ -80,6 +85,7 @@ export const KeyboardShortcutsDialog: React.FC = () => {
         ref={dialogRef}
         className="modal-card"
         role="dialog"
+        data-dialog="keyboard-shortcuts"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}

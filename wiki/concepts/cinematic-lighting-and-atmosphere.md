@@ -46,32 +46,31 @@ Für High-End-Architekturfotografie kommt eine optimierte Post-Processing-Kette 
 ```mermaid
 graph LR
   Canvas[R3F Scene] --> Composer[EffectComposer]
-  Composer --> N8AO["N8AO (SSAO 40cm)"]
+  Composer --> N8AO["N8AO (SSAO 36cm)"]
   Composer --> Bloom["Selective Bloom (Threshold 1.0)"]
   Composer --> Tone["AgX ToneMapping"]
   Composer --> Vig["Vignette (Darkness dyn.)"]
-  Composer --> SMAA["SMAA Antialiasing"]
-  SMAA --> Screen[Display Canvas]
+  Vig --> Screen[Display Canvas]
 ```
 
 1. **N8AO (Screen Space Ambient Occlusion):**
-   - Radius: `40 cm` (`N8AO_RADIUS_CM = 40`), exakt abgestimmt auf den Zentimetermaßstab des Projekts.
-   - Farbe: `#3a2f28` (warmer architektonischer Erdschatten statt reinem Schwarz).
-   - Halb-Auflösung (`halfRes`, `quality="low"`) für schnelle Frametimes im `✨ Schön`-Modus.
+   - Radius: `36 cm` (`N8AO_RADIUS_CM = 36`), exakt abgestimmt auf den Zentimetermaßstab des Projekts.
+   - Farbe: `#2e241f` (warmer architektonischer Erdschatten statt reinem Schwarz).
+   - Volle Auflösung (`halfRes={false}`, `quality="high"`) mit Normal-Pass im `✨ Schön`-Modus.
 2. **Selektives Bloom:**
    - Schwellenwert `luminanceThreshold: 1.0`. Dadurch leuchten normale Raumoberflächen nicht versehentlich auf; nur Materialien mit `emissiveIntensity > 1.0` und `toneMapped={false}` (wie der Pergamentschirm der Artemide Tolomeo oder die Küchen-LED-Leiste) erzeugen einen weichen, stimmungsvollen Lichtschein (`mipmapBlur`).
 3. **AgX Tone Mapping:**
    - Ersetzt herkömmliches ACES-Filmic durch modernes AgX-Tonemapping. Verhindert Farbsättigungs-Artefakte und Clipping bei hellen Sonnenreflexionen und bewahrt die feinen Nuancen des Parketts und der Textilien.
-4. **Subtile Vignette & SMAA:**
-   - Dämpft die Ränder sanft ab und schärft geometrische Kanten ohne rechenintensives Multisampling (`multisampling={0}`).
+4. **Subtile Vignette:**
+   - Dämpft die Ränder sanft ab (`offset={0.3}`) ohne rechenintensives Composer-Multisampling (`multisampling={0}`).
 
 ---
 
 ## 4. Dualer Qualitätsmodus (`⚡ Performance` vs `✨ Schön`)
 
 Über den Toggle in der TopBar kann der Benutzer jederzeit zwischen zwei Rendermodi wählen:
-- **`⚡ Performance` (0-Pass Post-Processing):** `PostFX3D` gibt `null` zurück und unmountet den `EffectComposer` vollständig (0 FBO-Pässe). Stattdessen übernimmt der WebGL-Renderer direkt natives `THREE.AgXToneMapping`, Hardware-MSAA, `dpr={1}`, `shadow-mapSize={[1024, 1024]}` und `clearcoat={0}`. Ideal für verzögerungsfreie 60 FPS beim Wandzeichnen und Möbelverschieben.
-- **`✨ Schön` (Studio-PostFX):** Aktiviert `EffectComposer` mit `N8AO` (`halfRes`, `quality="low"`), selektivem `Bloom`, `ToneMappingMode.AGX`, `Vignette` und `SMAA` sowie `shadow-mapSize={[2048, 2048]}` und Parkett-Clearcoat.
+- **`⚡ Performance` (0-Pass Post-Processing):** `PostFX3D` wird über `React.lazy` gar nicht erst geladen oder gemountet (0 FBO-Pässe). Stattdessen übernimmt der WebGL-Renderer direkt natives `THREE.AgXToneMapping`, Hardware-MSAA, `dpr={1}`, `shadow-mapSize={[1024, 1024]}` und `clearcoat={0}`.
+- **`✨ Schön` (Studio-PostFX):** Lädt `PostFX3D` dynamisch nach und aktiviert `EffectComposer` mit `N8AO` (`halfRes={false}`, `quality="high"`), selektivem `Bloom`, `ToneMappingMode.AGX` und `Vignette` sowie `shadow-mapSize={[2048, 2048]}` und Parkett-Clearcoat.
 
 ---
 
@@ -80,7 +79,8 @@ graph LR
 - **Höhenstaffelung gegen Schattenflackern (`PLINTH_TOP_OFFSET_CM = -0.5`):**
   - Raum-Bodenpolygone liegen bei $Y = 0.0\text{ cm}$ (`polygonOffsetFactor={-1}`), Teppiche bei $Y = +0.4\text{ cm}$.
   - Die 20 cm starke Architektur-Plinthe (`computePlinthBounds`) schließt bei $Y = -0.5\text{ cm}$ ab (`centerYCm = -10.5\text{ cm}`), sodass Plinthe und Zimmerböden niemals koplanar sind.
-  - Darunter liegen gestaffelt `ContactShadows` ($Y = -20.6\text{ cm}$, `frames={1}`), das Studio-Grid ($Y = -20.8\text{ cm}$) und die Bodenebene ($Y = -21.0\text{ cm}$).
+  - Darunter liegen gestaffelt `BakedContactShadows` (`BakedContactShadows.tsx`, signaturbasiertes On-Demand-Baking mit `ShadowBakeThrottle` bei $Y = -20.6\text{ cm}$), das Studio-Grid ($Y = -20.8\text{ cm}$) und die Bodenebene ($Y = -21.0\text{ cm}$).
+  - Der 3D-Canvas arbeitet mit `frameloop="demand"` (`DemandRenderController`) und pausiert `gl.shadowMap.autoUpdate` während OrbitControls-Interaktionen.
 - **Präzisions-Tiefenpuffer & Schatten-Bias:**
   - Die `OrthographicCamera` nutzt einen engen Tiefenbereich `near={10}`, `far={5000}` (24-Bit-Präzision $\approx 0{,}0003\text{ cm}$).
   - Das gerichtete Sonnenlicht arbeitet mit stabilisiertem Hardware-PCFSoftShadowMap (`SUN_SHADOW_BIAS = -0.0004`, `SUN_SHADOW_NORMAL_BIAS_CM = 1.2`) ohne verrauschte PCSS-Shader-Injektion.
@@ -126,8 +126,8 @@ Planer beurteilen Raumgrößen oft verzerrt, wenn Kameras in die Vogelperspektiv
   - Standard-Augenhöhe: `170 cm` (Erwachsener im Stehen) mit Schnellwahltaste `115 cm` (Kind).
   - Standpunkt-Berechnung (`computeFirstPersonViewpoint`): Platziert den Betrachter automatisch **80 cm hinter der Zimmertür** mit freiem Blick in den Raum. Ist ein spezifischer Raum oder ein Möbelstück ausgewählt (`focusPoint`), wählt die Kamera den zugehörigen Raum bzw. dessen Zugangstür und richtet die Blickachse direkt auf den ausgewählten Fokus.
   - **Menschliches Sichtfeld:** 55° Field of View (`fov={55}`), entsprechend einem klassischen 35mm-Kleinbildobjektiv. Verhindert Weitwinkel-Raumverzerrungen, die Räume künstlich riesig erscheinen lassen.
-- **Sanfte Kameradämpfung (`CameraController`):**
-  - Beim Wechsel zwischen Kamera-Presets (`orbit-65`, `iso-45`, `top`, `first-person`) interpoliert `useFrame` Position und `OrbitControls.target` exponentiell gedämpft (`1 - exp(-8 * dt)`). Sobald der Nutzer mit Maus oder Touch in die Steuerung eingreift (`controls.addEventListener('start')`), wird die automatische Interpolation sofort freigegeben.
+- **Sanfte Kameradämpfung & Auto-Fit (`CameraController3D.tsx`):**
+  - Beim Wechsel zwischen Kamera-Presets (`orbit-65`, `iso-45`, `top`, `first-person`), Ansichtsmodi und Plan-Reloads passt `computeFitCameraView` den Ausschnitt unter Berücksichtigung der Geschosshöhe (`elevationCm`) an und interpoliert Position sowie `OrbitControls.target` exponentiell gedämpft (`1 - exp(-8 * dt)`). Nutzer-Zoom beim Bearbeiten von Möbeln oder Wänden bleibt erhalten, und ein Eingriff an den `OrbitControls` (`start`) gibt die Interpolation sofort frei.
 - **Prozedurale Boden-Bump-Maps (`proceduralTextures.ts`):**
   - Graustufen-Höhenkarten (`getMicrocementBumpTexture`, `getParquetBumpTexture`, `getStoneTileBumpTexture`) sind in `getFloorMaterialProps` (`Scene3D.tsx`) als `bumpMap` + `bumpScale` hinterlegt, sodass Parkettfugen, Fliesenraster und Mikrozement im flachen Sonnen-Streiflicht feine Mikrostruktur zeigen.
 

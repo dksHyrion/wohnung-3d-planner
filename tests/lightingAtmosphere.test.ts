@@ -25,6 +25,11 @@ vi.mock('@react-three/drei', async () => {
   };
 });
 
+vi.mock('../src/components/viewer3d/BakedContactShadows', () => ({
+  BakedContactShadows: (props: Record<string, unknown>) =>
+    React.createElement('contactShadows', props),
+}));
+
 describe('Architectural Lighting, Tone Mapping & Skirting Boards (Task 1)', () => {
   describe('Canvas & Tone Mapping Configuration', () => {
     it('configures NoToneMapping and disabled preserveDrawingBuffer (prevents GPU swapchain stalls)', async () => {

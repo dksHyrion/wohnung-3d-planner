@@ -136,6 +136,7 @@ function createMockDeps(initialPatch: Partial<FloorplanState> = {}) {
     moveFurniture: vi.fn(),
     moveSelectedFurniture: vi.fn(),
     rotateSelectedFurniture: vi.fn(),
+    duplicateFurniture: vi.fn(() => []),
     removeFurniture: vi.fn(),
     removeSelectedFurniture: vi.fn(),
     toggleFurnitureRealStatus: vi.fn(),

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import {
   Plus,
   CheckCircle2,
@@ -7,6 +7,7 @@ import {
   Trash2,
   Link2,
   RotateCw,
+  Copy,
 } from 'lucide-react';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { WallInspector } from './WallInspector';
@@ -34,7 +35,9 @@ import {
 } from '../../core/presets';
 import { FurnitureItem } from '../../core/types';
 import { applyRoomLabels, computeFloorPolygons } from '../../core/wallMath';
+import { findFreePlacement } from '../../core/freePlacement';
 import { useTranslation } from '../../i18n/useTranslation';
+import { NumberField } from '../common/NumberField';
 
 export { filterCatalogTemplates };
 export type { CatalogFilterTab };
@@ -51,6 +54,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   catalog = FURNITURE_CATALOG,
 }) => {
   const { t, language } = useTranslation();
+  const levels = useFloorplanStore((s) => s.levels);
   const corners = useFloorplanStore((s) => s.corners);
   const walls = useFloorplanStore((s) => s.walls);
   const openings = useFloorplanStore((s) => s.openings);
@@ -62,6 +66,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   const selectedId = useFloorplanStore((s) => s.selectedId);
   const selectedIds = useFloorplanStore((s) => s.selectedIds);
   const selectedType = useFloorplanStore((s) => s.selectedType);
+  const selectedRoomId = useFloorplanStore((s) => s.selectedRoomId);
 
   const moveCorner = useFloorplanStore((s) => s.moveCorner);
   const removeWall = useFloorplanStore((s) => s.removeWall);
@@ -69,15 +74,20 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   const addFurniture = useFloorplanStore((s) => s.addFurniture);
   const updateFurniture = useFloorplanStore((s) => s.updateFurniture);
   const rotateSelectedFurniture = useFloorplanStore((s) => s.rotateSelectedFurniture);
+  const duplicateFurniture = useFloorplanStore((s) => s.duplicateFurniture);
   const removeSelectedFurniture = useFloorplanStore((s) => s.removeSelectedFurniture);
   const addRug = useFloorplanStore((s) => s.addRug);
   const addStair = useFloorplanStore((s) => s.addStair);
   const selectEntity = useFloorplanStore((s) => s.selectEntity);
 
   const {
+    levelId: activeLevelId,
     corners: levelCorners,
     walls: levelWalls,
+    openings: levelOpenings,
     roomLabels: levelRoomLabels,
+    roofSlopes: levelRoofSlopes,
+    fixtures: levelFixtures,
     furniture: levelFurniture,
     rugs: levelRugs,
   } = useActiveLevelEntities();
@@ -173,7 +183,23 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
     );
   }, [furniture, selectedFurniture]);
 
+  const activeRoomId = selectedRoom?.id ?? selectedRoomId;
+
   const getRoomCenter = () => {
+    if (computedRooms.length > 0) {
+      const preferred = activeRoomId
+        ? computedRooms.find((r) => r.id === activeRoomId)
+        : undefined;
+      const target =
+        preferred ??
+        computedRooms.reduce((best, r) =>
+          (r.netAreaSqM ?? r.areaSqM) > (best.netAreaSqM ?? best.areaSqM) ? r : best
+        );
+      return {
+        x: Math.round(target.centroid.x),
+        z: Math.round(target.centroid.z),
+      };
+    }
     if (levelCorners.length === 0) return { x: 200, z: 200 };
     const sumX = levelCorners.reduce((acc, c) => acc + c.x, 0);
     const sumZ = levelCorners.reduce((acc, c) => acc + c.z, 0);
@@ -183,17 +209,76 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
     };
   };
 
-  const handleAddCatalogItem = (template: (typeof FURNITURE_CATALOG)[number]) => {
-    const center = getRoomCenter();
-    addFurniture({
-      ...template,
-      name: getCatalogItemName(template, language),
-      x: center.x,
-      z: center.z,
-      rotationYDeg: 0,
-      snappedWallId: null,
-    });
+  const catalogPlacementCtxRef = useRef({
+    levels,
+    activeLevelId,
+    corners: levelCorners,
+    walls: levelWalls,
+    openings: levelOpenings,
+    furniture: levelFurniture,
+    stairs,
+    fixtures: levelFixtures,
+    roofSlopes: levelRoofSlopes,
+    rooms: computedRooms,
+    selectedRoomId: activeRoomId,
+    language,
+  });
+  catalogPlacementCtxRef.current = {
+    levels,
+    activeLevelId,
+    corners: levelCorners,
+    walls: levelWalls,
+    openings: levelOpenings,
+    furniture: levelFurniture,
+    stairs,
+    fixtures: levelFixtures,
+    roofSlopes: levelRoofSlopes,
+    rooms: computedRooms,
+    selectedRoomId: activeRoomId,
+    language,
   };
+
+  const handleAddCatalogItem = useCallback(
+    (template: (typeof FURNITURE_CATALOG)[number]) => {
+      const ctx = catalogPlacementCtxRef.current;
+      const pos = findFreePlacement(
+        {
+          kind: 'furniture',
+          widthCm: template.widthCm,
+          depthCm: template.depthCm,
+          heightCm: template.heightCm,
+          elevationCm: template.elevationCm,
+          rotationYDeg: 0,
+          visual: template.visual,
+          hasNightstands: template.hasNightstands,
+          pose: template.pose,
+          clearanceZoneCm: template.clearanceZoneCm,
+        },
+        {
+          levels: ctx.levels,
+          activeLevelId: ctx.activeLevelId,
+          corners: ctx.corners,
+          walls: ctx.walls,
+          openings: ctx.openings,
+          furniture: ctx.furniture,
+          stairs: ctx.stairs,
+          fixtures: ctx.fixtures,
+          roofSlopes: ctx.roofSlopes,
+          rooms: ctx.rooms,
+          selectedRoomId: ctx.selectedRoomId,
+        }
+      );
+      addFurniture({
+        ...template,
+        name: getCatalogItemName(template, ctx.language),
+        x: pos.x,
+        z: pos.z,
+        rotationYDeg: pos.rotationYDeg,
+        snappedWallId: null,
+      });
+    },
+    [addFurniture]
+  );
 
   const handleAddCustomFurniture = (item: {
     name: string;
@@ -202,7 +287,29 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
     depthCm: number;
     color: string;
   }) => {
-    const center = getRoomCenter();
+    const pos = findFreePlacement(
+      {
+        kind: 'furniture',
+        widthCm: item.widthCm,
+        depthCm: item.depthCm,
+        heightCm: item.heightCm,
+        elevationCm: 0,
+        rotationYDeg: 0,
+      },
+      {
+        levels,
+        activeLevelId,
+        corners: levelCorners,
+        walls: levelWalls,
+        openings: levelOpenings,
+        furniture: levelFurniture,
+        stairs,
+        fixtures: levelFixtures,
+        roofSlopes: levelRoofSlopes,
+        rooms: computedRooms,
+        selectedRoomId: activeRoomId,
+      }
+    );
     addFurniture({
       name: item.name,
       category: 'custom',
@@ -210,9 +317,9 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
       heightCm: item.heightCm,
       depthCm: item.depthCm,
       elevationCm: 0,
-      x: center.x,
-      z: center.z,
-      rotationYDeg: 0,
+      x: pos.x,
+      z: pos.z,
+      rotationYDeg: pos.rotationYDeg,
       color: item.color,
       snappedWallId: null,
     });
@@ -225,7 +332,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
       {/* 1. Selected Wall Inspector */}
       {selectedWall && (
         <>
-          <WallInspector selectedWall={selectedWall} />
+          <WallInspector key={selectedWall.id} selectedWall={selectedWall} />
           <section className="sidebar-section" style={{ paddingTop: 0 }}>
             <button
               type="button"
@@ -242,7 +349,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
       {/* 2. Selected Corner Inspector */}
       {selectedCorner && (
-        <section className="sidebar-section">
+        <section key={selectedCorner.id} className="sidebar-section">
           <div className="sidebar-title">
             <span>{t('inspector.corner.title', { id: selectedCorner.id })}</span>
             <Sliders size={14} />
@@ -250,36 +357,32 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           <div className="form-grid">
             <div className="form-field">
               <label htmlFor={idCornerX} className="form-label">{t('inspector.corner.posX')}</label>
-              <input
+              <NumberField
                 id={idCornerX}
-                type="number"
                 step={5}
-                className="number-input"
                 value={selectedCorner.x}
-                onChange={(e) =>
-                  moveCorner(
-                    selectedCorner.id,
-                    Number(e.target.value),
-                    selectedCorner.z
-                  )
-                }
+                onCommit={(val) => {
+                  const latest = useFloorplanStore
+                    .getState()
+                    .corners.find((c) => c.id === selectedCorner.id);
+                  if (!latest) return;
+                  moveCorner(selectedCorner.id, val, latest.z);
+                }}
               />
             </div>
             <div className="form-field">
               <label htmlFor={idCornerZ} className="form-label">{t('inspector.corner.posZ')}</label>
-              <input
+              <NumberField
                 id={idCornerZ}
-                type="number"
                 step={5}
-                className="number-input"
                 value={selectedCorner.z}
-                onChange={(e) =>
-                  moveCorner(
-                    selectedCorner.id,
-                    selectedCorner.x,
-                    Number(e.target.value)
-                  )
-                }
+                onCommit={(val) => {
+                  const latest = useFloorplanStore
+                    .getState()
+                    .corners.find((c) => c.id === selectedCorner.id);
+                  if (!latest) return;
+                  moveCorner(selectedCorner.id, latest.x, val);
+                }}
               />
             </div>
             <div className="form-field full">
@@ -298,7 +401,12 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
       )}
 
       {/* 3. Selected Opening (Door / Window) Inspector */}
-      {selectedOpening && <OpeningInspector selectedOpening={selectedOpening} />}
+      {selectedOpening && (
+        <OpeningInspector
+          key={selectedOpening.id}
+          selectedOpening={selectedOpening}
+        />
+      )}
 
       {/* 4. Selected Room Inspector */}
       {selectedRoom && (
@@ -309,13 +417,22 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
       )}
 
       {/* 4b. Selected Rug Inspector */}
-      {selectedRug && <RugInspector selectedRug={selectedRug} />}
+      {selectedRug && (
+        <RugInspector key={selectedRug.id} selectedRug={selectedRug} />
+      )}
 
       {/* 4b2. Selected Staircase Inspector */}
-      {selectedStair && <StairInspector selectedStair={selectedStair} />}
+      {selectedStair && (
+        <StairInspector key={selectedStair.id} selectedStair={selectedStair} />
+      )}
 
       {/* 4c. Selected Wall Fixture (MEP) Inspector */}
-      {selectedFixture && <FixtureInspector selectedFixture={selectedFixture} />}
+      {selectedFixture && (
+        <FixtureInspector
+          key={selectedFixture.id}
+          selectedFixture={selectedFixture}
+        />
+      )}
 
       {/* 5a. Multi-Selection Group Inspector */}
       {multiSelectedFurniture.length > 1 && (
@@ -364,6 +481,18 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 ))}
               </div>
             </div>
+            <div className="form-field full">
+              <button
+                type="button"
+                className="btn btn-outline"
+                style={{ width: '100%' }}
+                data-testid="duplicate-group-btn"
+                onClick={() => duplicateFurniture(selectedIds)}
+              >
+                <Copy size={14} />
+                <span>{t('inspector.multiSelect.duplicateGroup')}</span>
+              </button>
+            </div>
             <div className="form-field full" style={{ display: 'flex', gap: '6px' }}>
               <button
                 type="button"
@@ -397,7 +526,10 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
       {/* 5. Selected Furniture Inspector + Surface Stacking */}
       {selectedFurniture && (
         <>
-          <FurnitureInspector selectedFurniture={selectedFurniture} />
+          <FurnitureInspector
+            key={selectedFurniture.id}
+            selectedFurniture={selectedFurniture}
+          />
           <section
             className="sidebar-section"
             data-testid="surface-stacking-section"
@@ -532,14 +664,30 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             className="btn btn-outline"
             style={{ padding: '3px 8px', fontSize: '0.72rem' }}
             onClick={() => {
-              const center = getRoomCenter();
+              const pos = findFreePlacement(
+                {
+                  kind: 'rug',
+                  widthCm: 220,
+                  depthCm: 160,
+                  rotationYDeg: 0,
+                },
+                {
+                  corners: levelCorners,
+                  walls: levelWalls,
+                  openings: levelOpenings,
+                  furniture: levelFurniture,
+                  rugs: levelRugs,
+                  rooms: computedRooms,
+                  selectedRoomId: activeRoomId,
+                }
+              );
               addRug({
                 name: `${t('inspector.rug.defaultName')} ${levelRugs.length + 1}`,
                 widthCm: 220,
                 depthCm: 160,
-                x: center.x,
-                z: center.z,
-                rotationYDeg: 0,
+                x: pos.x,
+                z: pos.z,
+                rotationYDeg: pos.rotationYDeg,
                 color: '#edece8',
               });
             }}

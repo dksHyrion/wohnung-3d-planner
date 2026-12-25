@@ -4,7 +4,7 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { parseDxfFloorplan, type DxfUnit } from '../../core/import/dxfImport';
-import { parseSvgFloorplan } from '../../core/import/svgImport';
+import { extractSvgCmPerUnit, parseSvgFloorplan } from '../../core/import/svgImport';
 import { parseRoomPlanJson } from '../../core/import/roomPlanImport';
 import type { FloorplanData } from '../../core/types';
 
@@ -30,17 +30,29 @@ export const PlanImportDialog: React.FC<PlanImportDialogProps> = ({
 
   const [format, setFormat] = useState<StructuredImportFormat>('dxf');
   const [dxfUnit, setDxfUnit] = useState<DxfUnit | 'auto'>('auto');
-  const [svgCmPerUnit, setSvgCmPerUnit] = useState<number>(1);
+  const [userSvgCmPerUnit, setUserSvgCmPerUnit] = useState<number>(1);
+  const [detectedSvgCmPerUnit, setDetectedSvgCmPerUnit] = useState<number | null>(null);
   const [rawText, setRawText] = useState<string>('');
   const [filename, setFilename] = useState<string>('');
   const [previewData, setPreviewData] = useState<FloorplanData | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const effectiveSvgCmPerUnit = detectedSvgCmPerUnit ?? userSvgCmPerUnit;
+
+  const resetFileState = () => {
+    setRawText('');
+    setFilename('');
+    setDetectedSvgCmPerUnit(null);
+    setPreviewData(null);
+    setErrorMsg(null);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        resetFileState();
         onClose();
       }
     };
@@ -93,21 +105,23 @@ export const PlanImportDialog: React.FC<PlanImportDialogProps> = ({
       : 'roomplan';
     try {
       const text = await file.text();
+      const detectedSvgScale =
+        detectedFormat === 'svg' ? extractSvgCmPerUnit(text) : null;
+      const nextEffectiveScale = detectedSvgScale ?? userSvgCmPerUnit;
       setFilename(file.name);
       setFormat(detectedFormat);
+      setDetectedSvgCmPerUnit(detectedSvgScale);
       setRawText(text);
-      recomputePreview(text, detectedFormat, dxfUnit, svgCmPerUnit);
+      recomputePreview(text, detectedFormat, dxfUnit, nextEffectiveScale);
     } catch {
+      setDetectedSvgCmPerUnit(null);
       setPreviewData(null);
       setErrorMsg(t('dialogs.structuredImport.parseError'));
     }
   };
 
   const handleClose = () => {
-    setRawText('');
-    setFilename('');
-    setPreviewData(null);
-    setErrorMsg(null);
+    resetFileState();
     onClose();
   };
 
@@ -158,7 +172,7 @@ export const PlanImportDialog: React.FC<PlanImportDialogProps> = ({
               onChange={(e) => {
                 const nextFmt = e.target.value as StructuredImportFormat;
                 setFormat(nextFmt);
-                recomputePreview(rawText, nextFmt, dxfUnit, svgCmPerUnit);
+                recomputePreview(rawText, nextFmt, dxfUnit, effectiveSvgCmPerUnit);
               }}
             >
               <option value="dxf">AutoCAD DXF (.dxf)</option>
@@ -177,7 +191,7 @@ export const PlanImportDialog: React.FC<PlanImportDialogProps> = ({
                 onChange={(e) => {
                   const nextU = e.target.value as DxfUnit | 'auto';
                   setDxfUnit(nextU);
-                  recomputePreview(rawText, format, nextU, svgCmPerUnit);
+                  recomputePreview(rawText, format, nextU, effectiveSvgCmPerUnit);
                 }}
               >
                 <option value="auto">{t('dialogs.structuredImport.unitAuto')}</option>
@@ -197,10 +211,11 @@ export const PlanImportDialog: React.FC<PlanImportDialogProps> = ({
                 step={0.1}
                 min={0.01}
                 className="number-input"
-                value={svgCmPerUnit}
+                value={effectiveSvgCmPerUnit}
                 onChange={(e) => {
                   const nextScale = Math.max(0.01, Number(e.target.value) || 1);
-                  setSvgCmPerUnit(nextScale);
+                  setUserSvgCmPerUnit(nextScale);
+                  setDetectedSvgCmPerUnit(null);
                   recomputePreview(rawText, format, dxfUnit, nextScale);
                 }}
               />
@@ -251,7 +266,7 @@ export const PlanImportDialog: React.FC<PlanImportDialogProps> = ({
         {errorMsg && <div className="diagnostic-box error" role="alert">{errorMsg}</div>}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-          <button type="button" className="btn btn-outline" onClick={onClose}>
+          <button type="button" className="btn btn-outline" onClick={handleClose}>
             {t('common.cancel')}
           </button>
           <button

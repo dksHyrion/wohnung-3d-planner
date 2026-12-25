@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OBB } from 'three/addons/math/OBB.js';
 import {
+  CollisionMessageKey,
   Corner,
   EPSILON_CM,
   FloorplanData,
@@ -289,6 +290,25 @@ export function doesFurnitureBlockFixture(
   }
 
   return itemOBBs.some((obb) => obb.intersectsOBB(fixtureBox.clearanceZoneObb!));
+}
+
+export function getFixtureCollisionMessageKey(
+  fixtureType: WallFixtureType
+): CollisionMessageKey {
+  switch (fixtureType) {
+    case 'radiator':
+      return 'fixtureBlockedRadiator';
+    case 'switch':
+      return 'fixtureBlockedSwitch';
+    case 'socket':
+      return 'fixtureBlockedSocket';
+    case 'data-outlet':
+      return 'fixtureBlockedDataOutlet';
+    case 'water-outlet':
+      return 'fixtureBlockedWaterOutlet';
+    case 'shaft':
+      return 'fixtureBlockedShaft';
+  }
 }
 
 export function formatFixtureCollisionMessage(

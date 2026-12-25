@@ -5,6 +5,7 @@ import { GridAndBackgroundLayer, RoomsLayer } from './layers/RoomsAndBackgroundL
 import { RugsLayer, WallsAndOpeningsLayer } from './layers/WallsOpeningsRugsLayers';
 import {
   CornersLayer,
+  FurnitureLabelsLayer,
   FurnitureLayer,
   OverlaysAndGuidesLayer,
   StairsLayer,
@@ -78,6 +79,7 @@ export function FloorplanSvg2D({
       <WallsAndOpeningsLayer cornerMap={cornerMap} handleWallClick={handleWallClick} />
       <StairsLayer setDragState={setDragState} clientToWorldCm={clientToWorldCm} />
       <FurnitureLayer setDragState={setDragState} clientToWorldCm={clientToWorldCm} />
+      <FurnitureLabelsLayer />
       <VariantGhostLayer />
       <OverlaysAndGuidesLayer
         dragState={dragState}

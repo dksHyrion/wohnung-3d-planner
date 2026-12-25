@@ -1,5 +1,5 @@
 import React from 'react';
-import { Trash2, RotateCw, Upload, X } from 'lucide-react';
+import { Trash2, RotateCw, Upload, X, Copy } from 'lucide-react';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useContinuousUndo } from '../../hooks/useContinuousUndo';
@@ -20,6 +20,8 @@ import {
   clampMasterliftHeightCm,
   FurniturePose,
 } from '../../core/knownFurniture';
+import { disposeObjectSubtree } from '../viewer3d/furniture/CustomGlbModel';
+import { NumberField } from '../common/NumberField';
 
 export function FurnitureInspector({
   selectedFurniture,
@@ -29,6 +31,7 @@ export function FurnitureInspector({
   const { t, language } = useTranslation();
   const collisionReports = useFloorplanStore((s) => s.collisionReports);
   const updateFurniture = useFloorplanStore((s) => s.updateFurniture);
+  const duplicateFurniture = useFloorplanStore((s) => s.duplicateFurniture);
   const removeFurniture = useFloorplanStore((s) => s.removeFurniture);
   const masterliftUndo = useContinuousUndo();
   const colorUndo = useContinuousUndo();
@@ -62,14 +65,24 @@ export function FurnitureInspector({
       setGlbError(null);
       const buffer = await file.arrayBuffer();
       const parsed = await parseGlbSceneAndDimensionsCm(buffer);
+      let widthCm: number;
+      let heightCm: number;
+      let depthCm: number;
+      try {
+        widthCm = Math.round(parsed.widthCm);
+        heightCm = Math.round(parsed.heightCm);
+        depthCm = Math.round(parsed.depthCm);
+      } finally {
+        disposeObjectSubtree(parsed.scene);
+      }
       const modelId = `glb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       await putCustomModelBlob(modelId, file);
       updateFurniture(selectedFurniture.id, {
         customModelId: modelId,
         customModelFilename: file.name,
-        widthCm: Math.round(parsed.widthCm),
-        heightCm: Math.round(parsed.heightCm),
-        depthCm: Math.round(parsed.depthCm),
+        widthCm,
+        heightCm,
+        depthCm,
       });
     } catch {
       setGlbError(t('inspector.furniture.customGlb.error'));
@@ -308,16 +321,14 @@ export function FurnitureInspector({
 
         <div className="form-field">
           <label htmlFor={idWidth} className="form-label">{t('inspector.furniture.width')}</label>
-          <input
+          <NumberField
             id={idWidth}
-            type="number"
             min={1}
             step={1}
-            className="number-input"
             value={selectedFurniture.widthCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFurniture(selectedFurniture.id, {
-                widthCm: Number(e.target.value),
+                widthCm: val,
               })
             }
           />
@@ -399,16 +410,13 @@ export function FurnitureInspector({
 
         <div className="form-field">
           <label htmlFor={idHeight} className="form-label">{t('inspector.furniture.height')}</label>
-          <input
+          <NumberField
             id={idHeight}
-            type="number"
             min={effectiveVisual === 'inwerk-masterlift' ? MASTERLIFT_HEIGHT.minCm : 1}
             max={effectiveVisual === 'inwerk-masterlift' ? MASTERLIFT_HEIGHT.maxCm : undefined}
             step={effectiveVisual === 'inwerk-masterlift' ? 0.5 : 1}
-            className="number-input"
             value={selectedFurniture.heightCm}
-            onChange={(e) => {
-              const raw = Number(e.target.value);
+            onCommit={(raw) => {
               const heightCm =
                 effectiveVisual === 'inwerk-masterlift'
                   ? clampMasterliftHeightCm(raw)
@@ -420,16 +428,14 @@ export function FurnitureInspector({
 
         <div className="form-field">
           <label htmlFor={idDepth} className="form-label">{t('inspector.furniture.depth')}</label>
-          <input
+          <NumberField
             id={idDepth}
-            type="number"
             min={1}
             step={1}
-            className="number-input"
             value={selectedFurniture.depthCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFurniture(selectedFurniture.id, {
-                depthCm: Number(e.target.value),
+                depthCm: val,
               })
             }
           />
@@ -479,16 +485,14 @@ export function FurnitureInspector({
 
         <div className="form-field">
           <label htmlFor={idElevation} className="form-label">{t('inspector.furniture.elevation')}</label>
-          <input
+          <NumberField
             id={idElevation}
-            type="number"
             min={0}
             step={5}
-            className="number-input"
             value={selectedFurniture.elevationCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFurniture(selectedFurniture.id, {
-                elevationCm: Number(e.target.value),
+                elevationCm: val,
               })
             }
           />
@@ -502,15 +506,13 @@ export function FurnitureInspector({
 
         <div className="form-field">
           <label htmlFor={idPosX} className="form-label">{t('inspector.furniture.posX')}</label>
-          <input
+          <NumberField
             id={idPosX}
-            type="number"
             step={5}
-            className="number-input"
             value={selectedFurniture.x}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFurniture(selectedFurniture.id, {
-                x: Number(e.target.value),
+                x: val,
               })
             }
           />
@@ -518,15 +520,13 @@ export function FurnitureInspector({
 
         <div className="form-field">
           <label htmlFor={idPosZ} className="form-label">{t('inspector.furniture.posZ')}</label>
-          <input
+          <NumberField
             id={idPosZ}
-            type="number"
             step={5}
-            className="number-input"
             value={selectedFurniture.z}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFurniture(selectedFurniture.id, {
-                z: Number(e.target.value),
+                z: val,
               })
             }
           />
@@ -534,15 +534,13 @@ export function FurnitureInspector({
 
         <div className="form-field">
           <label htmlFor={idRotation} className="form-label">{t('inspector.furniture.rotation')}</label>
-          <input
+          <NumberField
             id={idRotation}
-            type="number"
             step={15}
-            className="number-input"
             value={selectedFurniture.rotationYDeg}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFurniture(selectedFurniture.id, {
-                rotationYDeg: Number(e.target.value),
+                rotationYDeg: val,
               })
             }
           />
@@ -579,16 +577,14 @@ export function FurnitureInspector({
           <>
             <div className="form-field">
               <label htmlFor={idClearanceZone} className="form-label">{t('inspector.furniture.clearanceZone')}</label>
-              <input
+              <NumberField
                 id={idClearanceZone}
-                type="number"
                 min={0}
                 step={5}
-                className="number-input"
                 value={selectedFurniture.clearanceZoneCm ?? 0}
-                onChange={(e) =>
+                onCommit={(val) =>
                   updateFurniture(selectedFurniture.id, {
-                    clearanceZoneCm: Math.max(0, Number(e.target.value) || 0),
+                    clearanceZoneCm: Math.max(0, val),
                   })
                 }
               />
@@ -683,6 +679,17 @@ export function FurnitureInspector({
           <span>{t('inspector.furniture.rotate90')}</span>
         </button>
       </div>
+
+      <button
+        type="button"
+        className="btn btn-outline"
+        style={{ width: '100%' }}
+        data-testid="duplicate-furniture-btn"
+        onClick={() => duplicateFurniture([selectedFurniture.id])}
+      >
+        <Copy size={13} />
+        <span>{t('inspector.furniture.duplicate')}</span>
+      </button>
 
       {/* Live Collision & Wall Fit Diagnostics + Clearances */}
       <FurnitureClearanceSection

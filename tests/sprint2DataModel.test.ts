@@ -25,7 +25,10 @@ import {
 } from '../src/core/collisionEngine';
 import { SofaModel } from '../src/components/viewer3d/furniture/SofaModel';
 import { BedModel } from '../src/components/viewer3d/furniture/BedModel';
-import { FurnitureMesh3D } from '../src/components/viewer3d/FurnitureMesh3D';
+import {
+  FurnitureMesh3D,
+  type FurnitureMesh3DProps,
+} from '../src/components/viewer3d/FurnitureMesh3D';
 import { FloorplanCanvas2D } from '../src/components/editor2d/FloorplanCanvas2D';
 import { InspectorSidebar } from '../src/components/sidebar/InspectorSidebar';
 
@@ -1380,8 +1383,12 @@ describe('Sprint 2 Data Model & Types', () => {
         clearanceZoneCm: 50,
       };
 
+      const renderFurnitureMesh = (
+        FurnitureMesh3D as unknown as { type: React.FC<FurnitureMesh3DProps> }
+      ).type;
+
       // 1. When selected: renders clearance box geometry args [100, 0.2, 50]
-      const treeSelected = FurnitureMesh3D({
+      const treeSelected = renderFurnitureMesh({
         item: wardrobe,
         isSelected: true,
         onStartDrag: () => {},
@@ -1402,7 +1409,7 @@ describe('Sprint 2 Data Model & Types', () => {
       expect(boxGeom?.props.args).toEqual([100, 0.2, 50]);
 
       // 2. When not selected and no collision: does not render clearance mesh
-      const treeUnselected = FurnitureMesh3D({
+      const treeUnselected = renderFurnitureMesh({
         item: wardrobe,
         isSelected: false,
         onStartDrag: () => {},
@@ -1414,7 +1421,7 @@ describe('Sprint 2 Data Model & Types', () => {
       expect(clearanceMeshUnselected).toBeUndefined();
 
       // 3. When not selected but has clearance-blocked issue: renders clearance mesh
-      const treeBlocked = FurnitureMesh3D({
+      const treeBlocked = renderFurnitureMesh({
         item: wardrobe,
         isSelected: false,
         report: {

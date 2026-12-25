@@ -5,6 +5,7 @@ import { useTranslation } from '../../i18n/useTranslation';
 import type { WallFixture, WallFixtureType } from '../../core/types';
 import { WALL_FIXTURE_TYPES } from '../../core/mepFixtures';
 import { getWallGeometry } from '../../core/wallMath';
+import { NumberField } from '../common/NumberField';
 
 export function FixtureInspector({
   selectedFixture,
@@ -28,7 +29,7 @@ export function FixtureInspector({
   const start = wall ? corners.find((c) => c.id === wall.startCornerId) : undefined;
   const end = wall ? corners.find((c) => c.id === wall.endCornerId) : undefined;
   const wallLengthCm =
-    wall && start && end ? Math.round(getWallGeometry(start, end).lengthCm) : 500;
+    wall && start && end ? getWallGeometry(start, end).lengthCm : 500;
 
   return (
     <section className="sidebar-section" data-testid="fixture-inspector">
@@ -64,17 +65,16 @@ export function FixtureInspector({
           <label htmlFor={idOffset} className="form-label">
             {t('inspector.fixture.offset')}
           </label>
-          <input
+          <NumberField
             id={idOffset}
-            type="number"
             min={0}
             max={wallLengthCm}
             step={5}
-            className="number-input"
-            value={Math.round(selectedFixture.offsetFromStartCm)}
-            onChange={(e) =>
+            maxDecimals={1}
+            value={selectedFixture.offsetFromStartCm}
+            onCommit={(val) =>
               updateFixture(selectedFixture.id, {
-                offsetFromStartCm: Number(e.target.value),
+                offsetFromStartCm: val,
               })
             }
           />
@@ -84,17 +84,16 @@ export function FixtureInspector({
           <label htmlFor={idWidth} className="form-label">
             {t('inspector.fixture.width')}
           </label>
-          <input
+          <NumberField
             id={idWidth}
-            type="number"
             min={4}
             max={wallLengthCm}
             step={2}
-            className="number-input"
+            maxDecimals={1}
             value={selectedFixture.widthCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFixture(selectedFixture.id, {
-                widthCm: Number(e.target.value),
+                widthCm: val,
               })
             }
           />
@@ -104,17 +103,16 @@ export function FixtureInspector({
           <label htmlFor={idDepth} className="form-label">
             {t('inspector.fixture.depth')}
           </label>
-          <input
+          <NumberField
             id={idDepth}
-            type="number"
             min={1}
             max={200}
             step={1}
-            className="number-input"
+            maxDecimals={1}
             value={selectedFixture.depthCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFixture(selectedFixture.id, {
-                depthCm: Number(e.target.value),
+                depthCm: val,
               })
             }
           />
@@ -124,17 +122,16 @@ export function FixtureInspector({
           <label htmlFor={idHeight} className="form-label">
             {t('inspector.fixture.height')}
           </label>
-          <input
+          <NumberField
             id={idHeight}
-            type="number"
             min={4}
             max={350}
             step={5}
-            className="number-input"
+            maxDecimals={1}
             value={selectedFixture.heightCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFixture(selectedFixture.id, {
-                heightCm: Number(e.target.value),
+                heightCm: val,
               })
             }
           />
@@ -144,17 +141,16 @@ export function FixtureInspector({
           <label htmlFor={idElevation} className="form-label">
             {t('inspector.fixture.elevation')}
           </label>
-          <input
+          <NumberField
             id={idElevation}
-            type="number"
             min={0}
             max={280}
             step={5}
-            className="number-input"
+            maxDecimals={1}
             value={selectedFixture.elevationCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateFixture(selectedFixture.id, {
-                elevationCm: Number(e.target.value),
+                elevationCm: val,
               })
             }
           />

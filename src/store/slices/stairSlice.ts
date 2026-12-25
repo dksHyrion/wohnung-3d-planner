@@ -13,12 +13,32 @@ export function createStairSlice(deps: StoreDeps): StairActions {
   return {
     addStair: (stair) => {
       const state = get();
-      const fromLevelId = stair?.fromLevelId ?? state.activeLevelId;
-      const fromLevel = state.levels.find((l) => l.id === fromLevelId);
-      const nextAbove = fromLevel
-        ? state.levels.find((l) => l.index === fromLevel.index + 1)
-        : undefined;
-      const toLevelId = stair?.toLevelId ?? nextAbove?.id ?? fromLevelId;
+      let fromLevelId = stair?.fromLevelId ?? state.activeLevelId;
+      let toLevelId = stair?.toLevelId;
+
+      if (!toLevelId) {
+        const baseLevel = state.levels.find((l) => l.id === fromLevelId);
+        const nextAbove = baseLevel
+          ? state.levels
+              .filter((l) => l.index > baseLevel.index)
+              .sort((a, b) => a.index - b.index)[0]
+          : undefined;
+        if (nextAbove) {
+          toLevelId = nextAbove.id;
+        } else {
+          const nextBelow = baseLevel
+            ? state.levels
+                .filter((l) => l.index < baseLevel.index)
+                .sort((a, b) => b.index - a.index)[0]
+            : undefined;
+          if (nextBelow && baseLevel) {
+            fromLevelId = nextBelow.id;
+            toLevelId = baseLevel.id;
+          } else {
+            toLevelId = fromLevelId;
+          }
+        }
+      }
 
       const id = generateId('stair');
       const newStair: Staircase = {
@@ -63,7 +83,7 @@ export function createStairSlice(deps: StoreDeps): StairActions {
       if (!state.stairs.some((s) => s.id === stairId)) return;
       const stairs = state.stairs.map((s) => {
         if (s.id !== stairId) return s;
-        return {
+        const next: Staircase = {
           ...s,
           ...patch,
           widthCm:
@@ -74,21 +94,47 @@ export function createStairSlice(deps: StoreDeps): StairActions {
             patch.treadDepthCm !== undefined && Number.isFinite(patch.treadDepthCm)
               ? Math.max(18, patch.treadDepthCm)
               : s.treadDepthCm,
-          riserCount:
-            patch.riserCount !== undefined
-              ? patch.riserCount && Number.isFinite(patch.riserCount)
-                ? Math.max(3, Math.round(patch.riserCount))
-                : undefined
-              : s.riserCount,
-          landingLengthCm:
-            patch.landingLengthCm !== undefined && Number.isFinite(patch.landingLengthCm)
-              ? Math.max(60, patch.landingLengthCm)
-              : s.landingLengthCm,
           rotationYDeg:
             patch.rotationYDeg !== undefined && Number.isFinite(patch.rotationYDeg)
               ? Number(((((patch.rotationYDeg % 360) + 360) % 360)).toFixed(1))
               : s.rotationYDeg,
         };
+
+        if ('riserCount' in patch) {
+          if (patch.riserCount === undefined) {
+            delete next.riserCount;
+          } else if (Number.isFinite(patch.riserCount)) {
+            next.riserCount = Math.max(3, Math.round(patch.riserCount));
+          } else if (s.riserCount !== undefined) {
+            next.riserCount = s.riserCount;
+          } else {
+            delete next.riserCount;
+          }
+        }
+
+        if ('landingLengthCm' in patch) {
+          if (patch.landingLengthCm === undefined) {
+            delete next.landingLengthCm;
+          } else if (Number.isFinite(patch.landingLengthCm)) {
+            next.landingLengthCm = Math.max(60, patch.landingLengthCm);
+          } else if (s.landingLengthCm !== undefined) {
+            next.landingLengthCm = s.landingLengthCm;
+          } else {
+            delete next.landingLengthCm;
+          }
+        }
+
+        if ('turnDirection' in patch && patch.turnDirection === undefined) {
+          delete next.turnDirection;
+        }
+        if ('hasRailing' in patch && patch.hasRailing === undefined) {
+          delete next.hasRailing;
+        }
+        if ('color' in patch && patch.color === undefined) {
+          delete next.color;
+        }
+
+        return next;
       });
       setWithCollisions({ stairs });
     },

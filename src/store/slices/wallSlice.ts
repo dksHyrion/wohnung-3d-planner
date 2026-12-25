@@ -166,6 +166,35 @@ export function createWallSlice(deps: StoreDeps): WallActions {
         })
         .filter((op): op is WallOpening => op !== null);
 
+      // Clamp fixtures on all affected walls just like moveCorner
+      const affectedWallLengths = new Map<string, number>();
+      for (const affectedWall of affectedWalls) {
+        const wStart = cornerMap.get(affectedWall.startCornerId);
+        const wEnd = cornerMap.get(affectedWall.endCornerId);
+        if (wStart && wEnd) {
+          affectedWallLengths.set(
+            affectedWall.id,
+            getWallGeometry(wStart, wEnd).lengthCm
+          );
+        }
+      }
+
+      const updatedFixtures =
+        affectedWallLengths.size > 0
+          ? state.fixtures.map((fx) => {
+              const len = affectedWallLengths.get(fx.wallId);
+              if (len === undefined) return fx;
+              const halfW = fx.widthCm / 2;
+              const offsetFromStartCm = Math.max(
+                halfW,
+                Math.min(Math.max(halfW, len - halfW), fx.offsetFromStartCm)
+              );
+              return offsetFromStartCm === fx.offsetFromStartCm
+                ? fx
+                : { ...fx, offsetFromStartCm };
+            })
+          : state.fixtures;
+
       // Re-align any furniture item having snappedWallId matching an affected wall
       const affectedWallIds = new Set(affectedWalls.map((w) => w.id));
       const updatedFurniture = realignSnappedFurnitureOnWalls(
@@ -185,6 +214,7 @@ export function createWallSlice(deps: StoreDeps): WallActions {
       setWithCollisions({
         corners: updatedCorners,
         openings: updatedOpenings,
+        fixtures: updatedFixtures,
         furniture: updatedFurniture,
         ...(isSelectedOpeningDiscarded ? { selectedId: null, selectedType: null } : {}),
       });
@@ -306,37 +336,76 @@ export function createWallSlice(deps: StoreDeps): WallActions {
       // Split existing walls at startCorner or endCorner if landing mid-span (T-junction)
       let walls = [...levelWalls];
       let openings = [...levelOpenings];
+      let fixtures = state.fixtures;
+      let roofSlopes = state.roofSlopes;
+      let furniture = state.furniture;
 
-      const splitStart = splitWallsAtCorner(corners, walls, openings, startCorner, generateId);
+      const splitStart = splitWallsAtCorner(
+        corners,
+        walls,
+        openings,
+        startCorner,
+        generateId,
+        { fixtures, roofSlopes, furniture }
+      );
       corners = splitStart.corners;
       walls = splitStart.walls;
       openings = splitStart.openings;
+      fixtures = splitStart.fixtures;
+      roofSlopes = splitStart.roofSlopes;
+      furniture = splitStart.furniture;
 
-      const splitEnd = splitWallsAtCorner(corners, walls, openings, endCorner, generateId);
+      const splitEnd = splitWallsAtCorner(
+        corners,
+        walls,
+        openings,
+        endCorner,
+        generateId,
+        { fixtures, roofSlopes, furniture }
+      );
       corners = splitEnd.corners;
       walls = splitEnd.walls;
       openings = splitEnd.openings;
+      fixtures = splitEnd.fixtures;
+      roofSlopes = splitEnd.roofSlopes;
+      furniture = splitEnd.furniture;
+
+      const activeLevel = state.levels.find((l) => l.id === activeLevelId);
+      const wallHeightCm = Math.max(50, activeLevel?.ceilingHeightCm ?? 250);
 
       const newWall: Wall = {
         id: generateId('w'),
         startCornerId: startCorner.id,
         endCornerId: endCorner.id,
         thicknessCm: 15,
-        heightCm: 250,
+        heightCm: wallHeightCm,
         levelId: activeLevelId,
       };
 
       // Split X-crossing walls mid-span so planar room face extraction stays intact
-      const crossing = splitCrossingWalls(corners, walls, openings, newWall, generateId);
+      const crossing = splitCrossingWalls(
+        corners,
+        walls,
+        openings,
+        newWall,
+        generateId,
+        { fixtures, roofSlopes, furniture }
+      );
       corners = [...otherCorners, ...crossing.corners];
       walls = [...otherWalls, ...crossing.walls];
       openings = [...otherOpenings, ...crossing.openings];
+      fixtures = crossing.fixtures;
+      roofSlopes = crossing.roofSlopes;
+      furniture = crossing.furniture;
       const primaryWallId = crossing.createdWallIds[0] ?? newWall.id;
 
       setWithCollisions({
         corners,
         walls,
         openings,
+        fixtures,
+        roofSlopes,
+        furniture,
         selectedId: primaryWallId,
         selectedType: 'wall',
       });
@@ -396,7 +465,12 @@ export function createWallSlice(deps: StoreDeps): WallActions {
         levelWalls,
         levelOpenings,
         splitCorner,
-        generateId
+        generateId,
+        {
+          fixtures: state.fixtures,
+          roofSlopes: state.roofSlopes,
+          furniture: state.furniture,
+        }
       );
       if (!splitResult.didSplit) return null;
 
@@ -404,6 +478,9 @@ export function createWallSlice(deps: StoreDeps): WallActions {
         corners: [...otherCorners, ...splitResult.corners],
         walls: [...otherWalls, ...splitResult.walls],
         openings: [...otherOpenings, ...splitResult.openings],
+        fixtures: splitResult.fixtures,
+        roofSlopes: splitResult.roofSlopes,
+        furniture: splitResult.furniture,
         selectedId: splitCorner.id,
         selectedType: 'corner',
       });

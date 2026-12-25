@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { Canvas, ThreeEvent } from '@react-three/fiber';
+import { Canvas, ThreeEvent, useThree } from '@react-three/fiber';
 import {
   OrbitControls,
   OrthographicCamera,
@@ -38,7 +38,6 @@ import { getEntityLevelId } from '../../core/levels';
 import { computeLevelSlabs } from '../../core/slabMath';
 import { createFrameThrottle } from '../../core/frameThrottle';
 import { applyRoomLabels, computeFloorPolygons } from '../../core/wallMath';
-import { PostFX3D } from './PostFX3D';
 import { interpolateMood } from '../../core/lighting/moodPresets';
 import { computeGroupCentroidXZ } from '../../core/groupTransformMath';
 import {
@@ -47,12 +46,17 @@ import {
   Export3DBridge,
   GhostVariantOverlay3D,
   RendererConfigController,
+  Scene3DReadyReporter,
   getFloorMaterialProps,
 } from './SceneControllers3D';
 import {
   CameraController,
   computeFirstPersonViewpoint,
+  computeFitCameraView,
   type FirstPersonViewpoint,
+  type FitCameraBounds,
+  type FitCameraInput,
+  type FitCameraResult,
 } from './CameraController3D';
 import {
   LevelGroup3D,
@@ -67,9 +71,35 @@ export {
   getFloorMaterialProps,
   CameraController,
   computeFirstPersonViewpoint,
+  computeFitCameraView,
   WallGroup3D,
 };
-export type { FirstPersonViewpoint, WallGroup3DProps };
+export type {
+  FirstPersonViewpoint,
+  FitCameraBounds,
+  FitCameraInput,
+  FitCameraResult,
+  WallGroup3DProps,
+};
+
+const LazyPostFX3D = React.lazy(() => import('./PostFX3D'));
+
+const PostFXBoundary3D: React.FC<{ isBeauty: boolean }> = ({ isBeauty }) => {
+  const invalidate = useThree((s) => s.invalidate);
+  const handleMounted = useCallback(() => {
+    invalidate();
+  }, [invalidate]);
+
+  if (!isBeauty) {
+    return null;
+  }
+
+  return (
+    <React.Suspense fallback={null}>
+      <LazyPostFX3D onMounted={handleMounted} />
+    </React.Suspense>
+  );
+};
 
 const EMPTY_ARRAY: readonly never[] = Object.freeze([]);
 const EMPTY_CORNERS: Corner[] = [];
@@ -81,6 +111,16 @@ const EMPTY_FIXTURES: WallFixture[] = [];
 const EMPTY_FURNITURE: FurnitureItem[] = [];
 const EMPTY_RUGS: AreaRug[] = [];
 const EMPTY_STAIRS: Staircase[] = [];
+
+function isMouseMoveWithoutButton(e: {
+  pointerType?: string;
+  buttons?: number;
+  nativeEvent?: { pointerType?: string; buttons?: number };
+}): boolean {
+  const pointerType = e.pointerType ?? e.nativeEvent?.pointerType;
+  const buttons = e.buttons ?? e.nativeEvent?.buttons;
+  return pointerType === 'mouse' && buttons === 0;
+}
 
 export const Scene3D: React.FC = () => {
   const { t, language } = useTranslation();
@@ -115,7 +155,6 @@ export const Scene3D: React.FC = () => {
   const isBeauty = qualityMode === 'beauty' && renderTheme === 'studio';
 
   const selectEntity = useFloorplanStore((s) => s.selectEntity);
-  const toggleSelectFurniture = useFloorplanStore((s) => s.toggleSelectFurniture);
   const moveFurniture = useFloorplanStore((s) => s.moveFurniture);
   const moveSelectedFurniture = useFloorplanStore((s) => s.moveSelectedFurniture);
   const rotateSelectedFurniture = useFloorplanStore((s) => s.rotateSelectedFurniture);
@@ -134,6 +173,7 @@ export const Scene3D: React.FC = () => {
     id: string;
     offsetX: number;
     offsetZ: number;
+    levelElevationCm: number;
     anchorStartX?: number;
     anchorStartZ?: number;
   } | null>(null);
@@ -142,6 +182,7 @@ export const Scene3D: React.FC = () => {
         kind: 'rotate';
         pivotX: number;
         pivotZ: number;
+        levelElevationCm: number;
         startPointerAngleDeg: number;
         singleItemId: string | null;
         startItemRotDeg: number;
@@ -155,13 +196,23 @@ export const Scene3D: React.FC = () => {
     | null
   >(null);
   const dragHasMovedRef = useRef<boolean>(false);
+  const gizmoHasPushedUndoRef = useRef<boolean>(false);
   const groupDragCommittedDeltaRef = useRef<{ x: number; z: number }>({ x: 0, z: 0 });
   const gizmoRotateCommittedDeltaRef = useRef<number>(0);
   const exportRootRef = useRef<THREE.Group | null>(null);
+  const [cutawayRevision, setCutawayRevision] = useState(0);
+  const handleWallCutawayChange = useCallback(() => {
+    setCutawayRevision((prev) => prev + 1);
+  }, []);
 
   const activeLevel = useMemo(
     () => levels.find((l) => l.id === activeLevelId) ?? levels[0] ?? { id: 'level-0', name: 'EG', index: 0, elevationCm: 0, ceilingHeightCm: 250, slabThicknessCm: 22 },
     [levels, activeLevelId]
+  );
+
+  const levelElevationMap = useMemo(
+    () => new Map(levels.map((l) => [l.id, l.elevationCm])),
+    [levels]
   );
 
   const visibleLevels = useMemo(() => {
@@ -222,6 +273,10 @@ export const Scene3D: React.FC = () => {
     () => entitiesByLevel.roomLabels.get(activeLevel.id) ?? EMPTY_ROOM_LABELS,
     [entitiesByLevel.roomLabels, activeLevel.id]
   );
+  const activeOpenings = useMemo(
+    () => entitiesByLevel.openings.get(activeLevel.id) ?? EMPTY_OPENINGS,
+    [entitiesByLevel.openings, activeLevel.id]
+  );
   const activeRooms = useMemo(
     () => applyRoomLabels(computeFloorPolygons(activeCorners, activeWalls), activeRoomLabels),
     [activeCorners, activeWalls, activeRoomLabels]
@@ -262,16 +317,17 @@ export const Scene3D: React.FC = () => {
       computeEffectiveSunLight({
         corners: activeCorners,
         walls: activeWalls,
-        openings,
+        openings: activeOpenings,
         roomCenter: { cx: roomBounds.cx, cz: roomBounds.cz },
         sunElevationDeg: mood.sunElevationDeg,
         sunAzimuthDeg: mood.sunAzimuthDeg,
         alignSunWithWindows: renderTheme === 'studio' && alignSunWithWindows,
+        sunDistance: 1800,
       }),
     [
       activeCorners,
       activeWalls,
-      openings,
+      activeOpenings,
       roomBounds.cx,
       roomBounds.cz,
       mood.sunElevationDeg,
@@ -340,33 +396,50 @@ export const Scene3D: React.FC = () => {
   const usePerspective =
     viewMode === '3d-persp' || cameraPreset === 'first-person';
 
-  const handleStartFurnitureDrag = (
-    item: FurnitureItem,
-    hitPoint: THREE.Vector3,
-    e?: ThreeEvent<PointerEvent>
-  ) => {
-    if (e?.shiftKey) {
-      toggleSelectFurniture(item.id);
-      return;
-    }
-    const isGroup =
-      selectedType === 'furniture' &&
-      selectedIds.length > 1 &&
-      selectedIds.includes(item.id);
-    if (!isGroup) {
-      selectEntity(item.id, 'furniture');
-    }
-    dragHasMovedRef.current = false;
-    groupDragCommittedDeltaRef.current = { x: 0, z: 0 };
-    setDraggingFurniture({
-      kind: isGroup ? 'furniture-group' : 'furniture',
-      id: item.id,
-      offsetX: hitPoint.x - item.x,
-      offsetZ: hitPoint.z - item.z,
-      anchorStartX: item.x,
-      anchorStartZ: item.z,
-    });
-  };
+  const handleStartFurnitureDrag = useCallback(
+    (
+      item: FurnitureItem,
+      hitPoint: THREE.Vector3,
+      e?: ThreeEvent<PointerEvent>
+    ) => {
+      const {
+        levels: curLevels,
+        activeLevelId: curActiveLevelId,
+        selectedType: curSelectedType,
+        selectedIds: curSelectedIds,
+        toggleSelectFurniture: toggleSelect,
+        selectEntity: select,
+      } = useFloorplanStore.getState();
+      if (e?.shiftKey) {
+        toggleSelect(item.id);
+        return;
+      }
+      const isGroup =
+        curSelectedType === 'furniture' &&
+        curSelectedIds.length > 1 &&
+        curSelectedIds.includes(item.id);
+      if (!isGroup) {
+        select(item.id, 'furniture');
+      }
+      const itemLevelId = getEntityLevelId(item);
+      const itemLevel =
+        curLevels.find((l) => l.id === itemLevelId) ??
+        curLevels.find((l) => l.id === curActiveLevelId) ??
+        curLevels[0];
+      dragHasMovedRef.current = false;
+      groupDragCommittedDeltaRef.current = { x: 0, z: 0 };
+      setDraggingFurniture({
+        kind: isGroup ? 'furniture-group' : 'furniture',
+        id: item.id,
+        offsetX: hitPoint.x - item.x,
+        offsetZ: hitPoint.z - item.z,
+        levelElevationCm: itemLevel?.elevationCm ?? 0,
+        anchorStartX: item.x,
+        anchorStartZ: item.z,
+      });
+    },
+    []
+  );
 
   const levelSlabs = useMemo(
     () =>
@@ -389,32 +462,61 @@ export const Scene3D: React.FC = () => {
     [levelSlabs, visibleLevelIds]
   );
 
-  const handleStartRugDrag = (rug: AreaRug, hitPoint: THREE.Vector3) => {
-    selectEntity(rug.id, 'rug');
-    dragHasMovedRef.current = false;
-    setDraggingFurniture({
-      kind: 'rug',
-      id: rug.id,
-      offsetX: hitPoint.x - rug.x,
-      offsetZ: hitPoint.z - rug.z,
-    });
-  };
+  const handleStartRugDrag = useCallback(
+    (rug: AreaRug, hitPoint: THREE.Vector3) => {
+      const state = useFloorplanStore.getState();
+      state.selectEntity(rug.id, 'rug');
+      const rugLevelId = getEntityLevelId(rug);
+      const rugLevel =
+        state.levels.find((l) => l.id === rugLevelId) ??
+        state.levels.find((l) => l.id === state.activeLevelId) ??
+        state.levels[0];
+      dragHasMovedRef.current = false;
+      setDraggingFurniture({
+        kind: 'rug',
+        id: rug.id,
+        offsetX: hitPoint.x - rug.x,
+        offsetZ: hitPoint.z - rug.z,
+        levelElevationCm: rugLevel?.elevationCm ?? 0,
+      });
+    },
+    []
+  );
 
-  const handleStartStairDrag = (stair: Staircase, hitPoint: THREE.Vector3) => {
-    selectEntity(stair.id, 'stair');
-    dragHasMovedRef.current = false;
-    setDraggingFurniture({
-      kind: 'stair',
-      id: stair.id,
-      offsetX: hitPoint.x - stair.x,
-      offsetZ: hitPoint.z - stair.z,
-    });
-  };
+  const handleStartStairDrag = useCallback(
+    (stair: Staircase, hitPoint: THREE.Vector3) => {
+      const state = useFloorplanStore.getState();
+      state.selectEntity(stair.id, 'stair');
+      const stairLevel =
+        state.levels.find((l) => l.id === stair.fromLevelId) ??
+        state.levels.find((l) => l.id === state.activeLevelId) ??
+        state.levels[0];
+      dragHasMovedRef.current = false;
+      setDraggingFurniture({
+        kind: 'stair',
+        id: stair.id,
+        offsetX: hitPoint.x - stair.x,
+        offsetZ: hitPoint.z - stair.z,
+        levelElevationCm: stairLevel?.elevationCm ?? 0,
+      });
+    },
+    []
+  );
 
   // One store commit per animation frame while dragging; pointer up flushes the last position.
   const dragFrame = useRef(createFrameThrottle()).current;
+  useEffect(() => () => dragFrame.cancel(), [dragFrame]);
 
   const handleDragPlaneMove = (e: ThreeEvent<PointerEvent>) => {
+    if (
+      (draggingGizmo?.kind === 'rotate' || draggingFurniture) &&
+      isMouseMoveWithoutButton(e)
+    ) {
+      e.stopPropagation();
+      handleDragPlaneUp();
+      return;
+    }
+
     if (draggingGizmo?.kind === 'rotate') {
       e.stopPropagation();
       const angleDeg =
@@ -429,13 +531,25 @@ export const Scene3D: React.FC = () => {
         rawDelta = Math.round(rawDelta / 15) * 15;
       }
       if (draggingGizmo.singleItemId) {
-        const nextRot =
-          ((((draggingGizmo.startItemRotDeg + rawDelta) % 360) + 360) % 360);
+        const nextRot = Number(
+          ((((draggingGizmo.startItemRotDeg + rawDelta) % 360) + 360) % 360).toFixed(1)
+        );
+        const startRotNorm = Number(
+          (((draggingGizmo.startItemRotDeg % 360) + 360) % 360).toFixed(1)
+        );
+        if (!gizmoHasPushedUndoRef.current && nextRot === startRotNorm) {
+          return;
+        }
         const itemId = draggingGizmo.singleItemId;
         dragFrame.schedule(() => {
+          if (!gizmoHasPushedUndoRef.current) {
+            if (nextRot === startRotNorm) return;
+            pushUndoSnapshot();
+            gizmoHasPushedUndoRef.current = true;
+          }
           updateFurniture(
             itemId,
-            { rotationYDeg: Number(nextRot.toFixed(1)) },
+            { rotationYDeg: nextRot },
             { recordHistory: false }
           );
         });
@@ -445,6 +559,10 @@ export const Scene3D: React.FC = () => {
         dragFrame.schedule(() => {
           const stepDelta = targetRawDelta - gizmoRotateCommittedDeltaRef.current;
           if (Math.abs(stepDelta) >= 0.25) {
+            if (!gizmoHasPushedUndoRef.current) {
+              pushUndoSnapshot();
+              gizmoHasPushedUndoRef.current = true;
+            }
             gizmoRotateCommittedDeltaRef.current = targetRawDelta;
             rotateSelectedFurniture(idsSnapshot, stepDelta, {
               recordHistory: false,
@@ -489,14 +607,26 @@ export const Scene3D: React.FC = () => {
   };
 
   const handleContainerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isDragging && isMouseMoveWithoutButton(e)) {
+      handleDragPlaneUp();
+      return;
+    }
     if (draggingGizmo?.kind !== 'elevation') return;
     const dyPx = draggingGizmo.startClientY - e.clientY;
     const nextElev = Math.max(
       0,
       Math.round((draggingGizmo.startElevationCm + dyPx * 0.75) * 2) / 2
     );
-    const { itemId } = draggingGizmo;
+    const { itemId, startElevationCm } = draggingGizmo;
+    if (!gizmoHasPushedUndoRef.current && nextElev === startElevationCm) {
+      return;
+    }
     dragFrame.schedule(() => {
+      if (!gizmoHasPushedUndoRef.current) {
+        if (nextElev === startElevationCm) return;
+        pushUndoSnapshot();
+        gizmoHasPushedUndoRef.current = true;
+      }
       updateFurniture(itemId, { elevationCm: nextElev }, { recordHistory: false });
     });
   };
@@ -511,8 +641,36 @@ export const Scene3D: React.FC = () => {
     }
     if (draggingGizmo) {
       setDraggingGizmo(null);
+      gizmoHasPushedUndoRef.current = false;
+      gizmoRotateCommittedDeltaRef.current = 0;
     }
   };
+
+  const isDragging = Boolean(draggingFurniture || draggingGizmo);
+  const handleDragPlaneUpRef = useRef(handleDragPlaneUp);
+  handleDragPlaneUpRef.current = handleDragPlaneUp;
+
+  useEffect(() => {
+    if (!isDragging || typeof window === 'undefined') return;
+    const handleWindowPointerEnd = () => {
+      handleDragPlaneUpRef.current();
+    };
+    const handleWindowPointerMove = (e: PointerEvent) => {
+      if (isMouseMoveWithoutButton(e)) {
+        handleDragPlaneUpRef.current();
+      }
+    };
+    window.addEventListener('pointerup', handleWindowPointerEnd);
+    window.addEventListener('pointercancel', handleWindowPointerEnd);
+    window.addEventListener('blur', handleWindowPointerEnd);
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    return () => {
+      window.removeEventListener('pointerup', handleWindowPointerEnd);
+      window.removeEventListener('pointercancel', handleWindowPointerEnd);
+      window.removeEventListener('blur', handleWindowPointerEnd);
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+    };
+  }, [isDragging]);
 
   const selectedFurnitureItems = useMemo(
     () =>
@@ -531,6 +689,10 @@ export const Scene3D: React.FC = () => {
     }
     const single =
       selectedFurnitureItems.length === 1 ? selectedFurnitureItems[0] : null;
+    const primaryItem = single ?? selectedFurnitureItems[0];
+    const gizmoLevelId = getEntityLevelId(primaryItem);
+    const levelElevationCm =
+      levelElevationMap.get(gizmoLevelId) ?? activeLevel.elevationCm;
     const pivot = single
       ? { x: single.x, z: single.z }
       : computeGroupCentroidXZ(selectedFurnitureItems);
@@ -543,9 +705,38 @@ export const Scene3D: React.FC = () => {
     return {
       single,
       pivot,
+      levelElevationCm,
       ringRadius: Math.min(240, maxDist + 22),
     };
-  }, [selectedFurnitureItems, cameraPreset]);
+  }, [
+    selectedFurnitureItems,
+    cameraPreset,
+    levelElevationMap,
+    activeLevel.elevationCm,
+  ]);
+
+  const dragPlaneElevationCm =
+    draggingGizmo?.kind === 'rotate'
+      ? draggingGizmo.levelElevationCm
+      : draggingFurniture
+      ? draggingFurniture.levelElevationCm
+      : activeLevel.elevationCm;
+
+  const initialPerspPosRef = useRef<[number, number, number]>([
+    roomBounds.cx + 550,
+    activeLevel.elevationCm + 620,
+    roomBounds.cz + 650,
+  ]);
+  const initialOrthoPosRef = useRef<[number, number, number]>([
+    roomBounds.cx + 650,
+    activeLevel.elevationCm + 720,
+    roomBounds.cz + 650,
+  ]);
+  const initialOrbitTargetRef = useRef<[number, number, number]>([
+    roomBounds.cx,
+    activeLevel.elevationCm + 125,
+    roomBounds.cz,
+  ]);
 
   return (
     <div
@@ -569,13 +760,14 @@ export const Scene3D: React.FC = () => {
         dpr={qualityMode === 'performance' ? 1 : [1, 1.5]}
         gl={CANVAS_GL_CONFIG}
         onPointerMissed={() => {
-          setDraggingFurniture(null);
+          handleDragPlaneUp();
           selectEntity(null, null);
         }}
       >
         <DemandRenderController />
         <RendererConfigController isBeauty={isBeauty} exposure={mood.exposure} />
         <Export3DBridge exportRootRef={exportRootRef} />
+        <Scene3DReadyReporter />
         <CameraController roomBounds={roomBounds} />
         <color
           attach="background"
@@ -587,11 +779,7 @@ export const Scene3D: React.FC = () => {
         {usePerspective ? (
           <PerspectiveCamera
             makeDefault
-            position={[
-              roomBounds.cx + 550,
-              620,
-              roomBounds.cz + 650,
-            ]}
+            position={initialPerspPosRef.current}
             fov={cameraPreset === 'first-person' ? 55 : 42}
             near={5}
             far={12000}
@@ -599,28 +787,28 @@ export const Scene3D: React.FC = () => {
         ) : (
           <OrthographicCamera
             makeDefault
-            position={[
-              roomBounds.cx + 650,
-              720,
-              roomBounds.cz + 650,
-            ]}
-            zoom={1.0}
+            position={initialOrthoPosRef.current}
             near={10}
-            far={5000}
+            far={12000}
           />
         )}
 
         <OrbitControls
           makeDefault
           enabled={!draggingFurniture && !draggingGizmo}
-          target={[roomBounds.cx, 80, roomBounds.cz]}
+          target={initialOrbitTargetRef.current}
           maxPolarAngle={Math.PI / 2 - 0.04}
           minDistance={cameraPreset === 'first-person' ? 10 : 120}
-          maxDistance={3500}
+          maxDistance={8000}
         />
 
         {/* Architectural Studio Stage, Lighting & Contact Shadows */}
-        <StudioStage3D roomBounds={roomBounds} elevationCm={activeLevel.elevationCm} />
+        <StudioStage3D
+          roomBounds={roomBounds}
+          elevationCm={activeLevel.elevationCm}
+          effectiveSun={effectiveSun}
+          cutawayRevision={cutawayRevision}
+        />
 
         {/* Centimeter Floor Grid (10 cm cell / 100 cm section) */}
         <Grid
@@ -679,6 +867,9 @@ export const Scene3D: React.FC = () => {
               onStartFurnitureDrag={handleStartFurnitureDrag}
               onStartRugDrag={handleStartRugDrag}
               onStartStairDrag={handleStartStairDrag}
+              onCutawayChange={
+                lvl.id === activeLevel.id ? handleWallCutawayChange : undefined
+              }
             />
           ))}
         </group>
@@ -710,9 +901,10 @@ export const Scene3D: React.FC = () => {
         {/* Invisible XZ Drag Plane when dragging furniture or rotation gizmo in 3D */}
         {(draggingFurniture || draggingGizmo?.kind === 'rotate') && (
           <mesh
+            name="drag-plane-3d"
             userData={{ exportIgnore: true }}
             rotation={[-Math.PI / 2, 0, 0]}
-            position={[roomBounds.cx, activeLevel.elevationCm + 0.5, roomBounds.cz]}
+            position={[roomBounds.cx, dragPlaneElevationCm + 0.5, roomBounds.cz]}
             onPointerMove={handleDragPlaneMove}
             onPointerUp={handleDragPlaneUp}
             onPointerCancel={handleDragPlaneUp}
@@ -726,11 +918,12 @@ export const Scene3D: React.FC = () => {
         {gizmoData && (
           <group name="furniture-transform-gizmo-3d" userData={{ exportIgnore: true }}>
             <mesh
-              position={[gizmoData.pivot.x, activeLevel.elevationCm + 2.5, gizmoData.pivot.z]}
+              name="rotation-ring-gizmo-3d"
+              position={[gizmoData.pivot.x, gizmoData.levelElevationCm + 2.5, gizmoData.pivot.z]}
               rotation={[-Math.PI / 2, 0, 0]}
               onPointerDown={(e) => {
                 e.stopPropagation();
-                pushUndoSnapshot();
+                gizmoHasPushedUndoRef.current = false;
                 const startAngleDeg =
                   (Math.atan2(
                     e.point.x - gizmoData.pivot.x,
@@ -743,6 +936,7 @@ export const Scene3D: React.FC = () => {
                   kind: 'rotate',
                   pivotX: gizmoData.pivot.x,
                   pivotZ: gizmoData.pivot.z,
+                  levelElevationCm: gizmoData.levelElevationCm,
                   startPointerAngleDeg: startAngleDeg,
                   singleItemId: gizmoData.single?.id ?? null,
                   startItemRotDeg: gizmoData.single?.rotationYDeg ?? 0,
@@ -760,9 +954,10 @@ export const Scene3D: React.FC = () => {
 
             {gizmoData.single && (
               <group
+                name="elevation-handle-gizmo-3d"
                 position={[
                   gizmoData.single.x,
-                  activeLevel.elevationCm +
+                  gizmoData.levelElevationCm +
                     gizmoData.single.elevationCm +
                     gizmoData.single.heightCm +
                     18,
@@ -770,7 +965,7 @@ export const Scene3D: React.FC = () => {
                 ]}
                 onPointerDown={(e) => {
                   e.stopPropagation();
-                  pushUndoSnapshot();
+                  gizmoHasPushedUndoRef.current = false;
                   setDraggingGizmo({
                     kind: 'elevation',
                     itemId: gizmoData.single!.id,
@@ -797,8 +992,8 @@ export const Scene3D: React.FC = () => {
           <Line
             key={`guide-3d-${idx}`}
             points={[
-              [g.start.x, activeLevel.elevationCm + 2.2, g.start.z],
-              [g.end.x, activeLevel.elevationCm + 2.2, g.end.z],
+              [g.start.x, dragPlaneElevationCm + 2.2, g.start.z],
+              [g.end.x, dragPlaneElevationCm + 2.2, g.end.z],
             ]}
             color={g.kind === 'flush' ? '#ec4899' : '#06b6d4'}
             lineWidth={2.5}
@@ -826,8 +1021,8 @@ export const Scene3D: React.FC = () => {
         {/* Variant Ghost-Diff 3D Overlay */}
         <GhostVariantOverlay3D />
 
-        {/* Cinematic Archviz Post-Processing Pipeline */}
-        <PostFX3D />
+        {/* Cinematic Archviz Post-Processing Pipeline (lazy-loaded only in beauty mode) */}
+        <PostFXBoundary3D isBeauty={isBeauty} />
       </Canvas>
     </div>
   );

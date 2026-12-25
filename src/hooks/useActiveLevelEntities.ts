@@ -79,15 +79,28 @@ export function useActiveLevelEntities(overrideLevelId?: string) {
     [rugs, levelId]
   );
 
-  return {
-    levelId,
-    corners: levelCorners,
-    walls: levelWalls,
-    roomLabels: levelRoomLabels,
-    openings: levelOpenings,
-    roofSlopes: levelRoofSlopes,
-    fixtures: levelFixtures,
-    furniture: levelFurniture,
-    rugs: levelRugs,
-  };
+  return useMemo(
+    () => ({
+      levelId,
+      corners: levelCorners,
+      walls: levelWalls,
+      roomLabels: levelRoomLabels,
+      openings: levelOpenings,
+      roofSlopes: levelRoofSlopes,
+      fixtures: levelFixtures,
+      furniture: levelFurniture,
+      rugs: levelRugs,
+    }),
+    [
+      levelId,
+      levelCorners,
+      levelWalls,
+      levelRoomLabels,
+      levelOpenings,
+      levelRoofSlopes,
+      levelFixtures,
+      levelFurniture,
+      levelRugs,
+    ]
+  );
 }

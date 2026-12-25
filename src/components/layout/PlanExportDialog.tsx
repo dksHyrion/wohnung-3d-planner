@@ -24,6 +24,8 @@ export interface PlanExportDialogProps {
   handleDownloadBomMd?: () => void;
   handleDownloadGlb?: () => void;
   handleDownloadUsdz?: () => void;
+  pending3dFormat?: 'glb' | 'usdz' | null;
+  export3dError?: string | null;
   isOpen?: boolean;
   onClose?: () => void;
 }
@@ -49,6 +51,8 @@ export function PlanExportDialog({
   handleDownloadBomMd,
   handleDownloadGlb,
   handleDownloadUsdz,
+  pending3dFormat = null,
+  export3dError = null,
   isOpen,
   onClose,
 }: PlanExportDialogProps) {
@@ -274,6 +278,12 @@ export function PlanExportDialog({
               </label>
             </div>
 
+            {export3dError && (
+              <div className="diagnostic-box error" role="alert" data-testid="export-dialog-3d-error">
+                {export3dError}
+              </div>
+            )}
+
             <div
               style={{
                 display: 'flex',
@@ -324,20 +334,32 @@ export function PlanExportDialog({
                 <button
                   type="button"
                   className="btn btn-outline"
+                  disabled={pending3dFormat !== null}
+                  aria-busy={pending3dFormat === 'glb'}
                   onClick={handleDownloadGlb}
                 >
                   <Download size={14} />
-                  <span>{t('dialogs.export.downloadGlb')}</span>
+                  <span>
+                    {pending3dFormat === 'glb'
+                      ? t('planSafety.waiting3dExport')
+                      : t('dialogs.export.downloadGlb')}
+                  </span>
                 </button>
               )}
               {handleDownloadUsdz && (
                 <button
                   type="button"
                   className="btn btn-outline"
+                  disabled={pending3dFormat !== null}
+                  aria-busy={pending3dFormat === 'usdz'}
                   onClick={handleDownloadUsdz}
                 >
                   <Download size={14} />
-                  <span>{t('dialogs.export.downloadUsdz')}</span>
+                  <span>
+                    {pending3dFormat === 'usdz'
+                      ? t('planSafety.waiting3dExport')
+                      : t('dialogs.export.downloadUsdz')}
+                  </span>
                 </button>
               )}
               <button

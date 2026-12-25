@@ -102,7 +102,7 @@ export function computeStairGeometry(
   toLevel?: BuildingLevel
 ): StairGeometry {
   const totalRiseCm =
-    toLevel && fromLevel
+    toLevel && fromLevel && toLevel.id !== fromLevel.id
       ? Math.max(20, Math.abs(toLevel.elevationCm - fromLevel.elevationCm))
       : fromLevel
       ? Math.max(20, fromLevel.ceilingHeightCm + fromLevel.slabThicknessCm)

@@ -4,6 +4,7 @@ import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { useTranslation } from '../../i18n/useTranslation';
 import { OPENING_TYPES, openingHasSwingArc } from '../../core/doorLeaf';
 import type { OpeningType, WallOpening } from '../../core/types';
+import { NumberField } from '../common/NumberField';
 
 export function OpeningInspector({ selectedOpening }: { selectedOpening: WallOpening }) {
   const { t } = useTranslation();
@@ -74,16 +75,14 @@ export function OpeningInspector({ selectedOpening }: { selectedOpening: WallOpe
 
         <div className="form-field">
           <label htmlFor={idOffset} className="form-label">{t('inspector.opening.offsetFromCorner')}</label>
-          <input
+          <NumberField
             id={idOffset}
-            type="number"
             min={0}
             step={5}
-            className="number-input"
             value={selectedOpening.offsetFromStartCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateOpening(selectedOpening.id, {
-                offsetFromStartCm: Number(e.target.value),
+                offsetFromStartCm: val,
               })
             }
           />
@@ -91,16 +90,14 @@ export function OpeningInspector({ selectedOpening }: { selectedOpening: WallOpe
 
         <div className="form-field">
           <label htmlFor={idWidth} className="form-label">{t('inspector.opening.width')}</label>
-          <input
+          <NumberField
             id={idWidth}
-            type="number"
             min={20}
             step={5}
-            className="number-input"
             value={selectedOpening.widthCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateOpening(selectedOpening.id, {
-                widthCm: Number(e.target.value),
+                widthCm: val,
               })
             }
           />
@@ -108,16 +105,14 @@ export function OpeningInspector({ selectedOpening }: { selectedOpening: WallOpe
 
         <div className="form-field">
           <label htmlFor={idHeight} className="form-label">{t('inspector.opening.height')}</label>
-          <input
+          <NumberField
             id={idHeight}
-            type="number"
             min={20}
             step={5}
-            className="number-input"
             value={selectedOpening.heightCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateOpening(selectedOpening.id, {
-                heightCm: Number(e.target.value),
+                heightCm: val,
               })
             }
           />
@@ -125,16 +120,14 @@ export function OpeningInspector({ selectedOpening }: { selectedOpening: WallOpe
 
         <div className="form-field">
           <label htmlFor={idSill} className="form-label">{t('inspector.opening.sillHeight')}</label>
-          <input
+          <NumberField
             id={idSill}
-            type="number"
             min={0}
             step={5}
-            className="number-input"
             value={selectedOpening.sillHeightCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateOpening(selectedOpening.id, {
-                sillHeightCm: Number(e.target.value),
+                sillHeightCm: val,
               })
             }
           />

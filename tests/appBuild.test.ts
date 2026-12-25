@@ -52,9 +52,9 @@ describe('Application UI Files & Component Integration', () => {
     expect(typeof canvas2DMod.FloorplanCanvas2D).toBe('function');
     expect(['function', 'object']).toContain(typeof wallMeshMod.WallMesh3D);
     expect(typeof wallMeshMod.computeWallSubSegments).toBe('function');
-    expect(typeof furnitureMeshMod.FurnitureMesh3D).toBe('function');
+    expect(['function', 'object']).toContain(typeof furnitureMeshMod.FurnitureMesh3D);
     expect(typeof studioStageMod.StudioStage3D).toBe('function');
-    expect(typeof rugMeshMod.RugMesh3D).toBe('function');
+    expect(['function', 'object']).toContain(typeof rugMeshMod.RugMesh3D);
     expect(typeof dimLinesMod.ArchitecturalDimensionLines3D).toBe('function');
     expect(typeof scene3DMod.Scene3D).toBe('function');
     expect(typeof sidebarMod.InspectorSidebar).toBe('function');

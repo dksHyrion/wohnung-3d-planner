@@ -87,6 +87,10 @@ test.describe('Wohnung 3D Planner E2E', () => {
     await page.goto('/');
     await page.locator('button:has-text("2D Grundriss"), button:has-text("2D Floorplan")').first().click();
 
+    await page
+      .locator('summary:has-text("Datei & Export"), summary:has-text("File & Export")')
+      .first()
+      .click();
     await page.locator('button:has-text("Plan (SVG)")').click();
     const dialog = page.locator('[role="dialog"]');
     await expect(dialog).toBeVisible();

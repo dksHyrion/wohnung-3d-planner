@@ -29,7 +29,7 @@ Die Anwendung trennt mathematische Geometrie-/Kollisionslogik strikt vom UI-Stat
    * `catalog.ts`, `presets.ts`, `floorplans/`: Katalog und Grundriss-Presets.
 2. **`src/store/` (Single Source of Truth mit `Zustand`):**
    * `state.ts` hält `FloorplanState`, `CameraPreset` und `SelectableEntityType`. `geometry.ts`, `view.ts`, `history.ts` und `deps.ts` importieren den Typ von dort.
-   * `useFloorplanStore.ts` baut den Store mit `createStore` und exportiert den Hook `useFloorplanStore`. Die Aktionsnamen bleiben. `getState`, `setState`, `subscribe` und `getInitialState` bleiben am Hook. Ergänzt sind `moveCorner(id, x, z, { recordHistory?: boolean })` und `moveFurniture(id, x, z, snapThresholdCm, { recordHistory?: boolean })` gegen Undo-Flutung beim Ziehen, `removeWall`, `removeCorner`, `selectRoom`, `updateRoom` sowie `propagateAttachedChildren` für gekoppelte Objekte (`attachedToId`).
+   * `useFloorplanStore.ts` baut den Store mit `createStore` und exportiert den Hook `useFloorplanStore`. Die Aktionsnamen bleiben. `getState`, `setState`, `subscribe` und `getInitialState` bleiben am Hook. Ergänzt sind `moveCorner(id, x, z, { recordHistory?: boolean })` und `moveFurniture(id, x, z, { recordHistory?: boolean })` gegen Undo-Flutung beim Ziehen, `removeWall`, `removeCorner`, `selectRoom`, `updateRoom` sowie `propagateAttachedChildren` für gekoppelte Objekte (`attachedToId`).
    * `getInitialState` auf dem Store-Objekt gibt `getState()` zurück. `renderToStaticMarkup` liest diese Funktion. Eine spätere Zuweisung nur am Hook trifft sie nicht.
    * `geometry.ts`: Schlanker Orchestrator, der die Domain-Slices aus `src/store/slices/` aggregiert (`furnitureSlice.ts`, `wallSlice.ts`, `rugSlice.ts`, `presetSlice.ts`, `variantSlice.ts`, `levelSlice.ts`, `stairSlice.ts`) und `propagateAttachedChildren` re-exportiert.
    * `src/store/slices/`:
@@ -40,13 +40,14 @@ Die Anwendung trennt mathematische Geometrie-/Kollisionslogik strikt vom UI-Stat
    * `rugSlice.ts`: Teppich-Verwaltung (`AreaRug`).
    * `presetSlice.ts`: Preset-Laden, DIN 18040 Laufwege-Heatmap (`passageReport`) und Ergonomie-Scorecard (`ergonomicsScorecard`).
    * `view.ts`: Ansicht, Werkzeug, Kamera (`cameraEyeLevelCm`), `showDecor`, `alignSunWithWindows`, `roomLightsActive`, Licht, Maßband und Raster.
-   * `history.ts` & `planImport.ts`: Undo/Redo, LocalStorage/Dev-Autosave (`planFile.ts`), JSON inkl. `roofSlopes`, `attachedToId` und `roomLabels[].flooringType`.
-   * `setWithCollisions` aktualisiert Kollisionen (`collisionReports`) sowie bei aktivem `showPassageHeatmap` gleichzeitig `passageReport` und `ergonomicsScorecard`, gefolgt von `gcOverlays`.
+   * `history.ts`, `autosave.ts` & `planImport.ts`: Undo/Redo, LocalStorage-/Dev-Autosave (`planFile.ts`) inkl. `createAppPersistenceController` (Schutz des eigenen Plans bei `#plan=`-Links), JSON inkl. `roofSlopes`, `attachedToId` und `roomLabels[].flooringType`.
+   * `setWithCollisions` aktualisiert referenzstabilisierte Kollisionen (`stabilizeCollisionReports`) sowie bei aktivem `showPassageHeatmap` gleichzeitig `passageReport` und `ergonomicsScorecard` für das aktive Geschoss (über `sharedErgonomicsWorkerClient` mit Sync-Fallback), gefolgt von `gcOverlays`.
 3. **`src/components/` (Synchronisierte Views) & E2E (`e2e/`):**
+   * `common/NumberField.tsx`: Gemeinsames Zahlenfeld mit freier Texteingabe, Komma-Unterstützung und fester Zielbindung.
    * `layout/TopBar.tsx`, `LightingControls.tsx`, `PlanExportDialog.tsx` (SVG, DXF, BOM CSV/Markdown), `JsonPlanDialog.tsx`, `KeyboardShortcutsDialog.tsx`, `MobileNoticeBanner.tsx`.
    * `editor2d/FloorplanCanvas2D.tsx`, `FloorplanSvg2D.tsx` und `editor2d/layers/` (`RoomsAndBackgroundLayers.tsx`, `WallsOpeningsRugsLayers.tsx`, `FurnitureAndOverlaysLayers.tsx` inkl. 150-cm-Wendekreis & 1m/2m-Dachschrägenlinien) plus `BackgroundOverlayControls.tsx`.
-   * `viewer3d/Scene3D.tsx`, `WallMesh3D.tsx`, `RoofSlopeMesh3D.tsx`, `DoorLeaf3D.tsx`, `WindowFrame3D.tsx`, `FurnitureMesh3D.tsx`, `PassageClearance3D.tsx`, `PostFX3D.tsx`.
-   * `sidebar/InspectorSidebar.tsx`, `WallInspector.tsx` (inkl. Dachschrägen-Editor), `OpeningInspector.tsx`, `FurnitureInspector.tsx`, `RoomInspector.tsx` (inkl. WoFlV-Bilanz), `RugInspector.tsx`, `ErgonomicsScorecardSection.tsx`.
+   * `viewer3d/Scene3D.tsx`, `CameraController3D.tsx`, `SceneControllers3D.tsx`, `LevelGroup3D.tsx`, `BakedContactShadows.tsx`, `WallMesh3D.tsx`, `RoofSlopeMesh3D.tsx`, `DoorLeaf3D.tsx`, `WindowFrame3D.tsx`, `FurnitureMesh3D.tsx`, `PassageClearance3D.tsx`, `PostFX3D.tsx` (lazy im Schön-Modus).
+   * `sidebar/InspectorSidebar.tsx`, `WallInspector.tsx` (inkl. Dachschrägen-Editor), `OpeningInspector.tsx`, `FurnitureInspector.tsx`, `RoomInspector.tsx` (inkl. WoFlV-Bilanz), `RugInspector.tsx`, `StairInspector.tsx`, `FixtureInspector.tsx`, `LevelManagerSection.tsx`, `ErgonomicsScorecardSection.tsx`.
    * `e2e/app.spec.ts` & `playwright.config.ts`: Automatisierte Headless-Chromium-Tests (WebGL-Smoke, 2D-Drag + `clientToWorldCm` + Undo/Redo, SVG-Export-Download, Dachschrägen-Erstellung).
 
 ---

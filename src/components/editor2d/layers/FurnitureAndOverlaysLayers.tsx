@@ -10,6 +10,11 @@ import { resolveFurnitureVisual } from '../../../core/furnitureVisual';
 import { getEntityLevelId } from '../../../core/levels';
 import { computeStairGeometry } from '../../../core/stairsMath';
 import {
+  formatFurnitureTooltip,
+  layoutFurnitureLabel,
+} from '../../../core/furnitureLabelLayout';
+import type { FurnitureCollisionReport, FurnitureItem } from '../../../core/types';
+import {
   PASSAGE_SEVERITY_COLORS,
   formatPassageBadgeLabel,
   getPassageBadgeTextColor,
@@ -149,6 +154,194 @@ export const StairsLayer = React.memo(function StairsLayer({
   );
 });
 
+export interface FurnitureItem2DProps {
+  item: FurnitureItem;
+  report: FurnitureCollisionReport | undefined;
+  isSelected: boolean;
+  onPointerDown: (e: React.PointerEvent<SVGGElement>, item: FurnitureItem) => void;
+}
+
+export const FurnitureItem2D = React.memo(function FurnitureItem2D({
+  item,
+  report,
+  isSelected,
+  onPointerDown,
+}: FurnitureItem2DProps) {
+  const hasCollision = report?.hasCollision ?? false;
+  const hasClearanceBlocked =
+    report?.issues.some((i) => i.type === 'clearance-blocked') ?? false;
+  const visual = resolveFurnitureVisual(item);
+  const parts = layoutFurnitureParts(item);
+  const fillCol = hasCollision ? 'rgba(239, 68, 68, 0.38)' : item.color;
+  const strokeCol = hasCollision
+    ? '#ef4444'
+    : isSelected
+    ? '#38bdf8'
+    : '#e2e8f0';
+  const strokeW = isSelected || hasCollision ? 3 : 1.5;
+
+  const handlePointerDown = React.useCallback(
+    (e: React.PointerEvent<SVGGElement>) => onPointerDown(e, item),
+    [onPointerDown, item]
+  );
+
+  return (
+    <g
+      data-furniture-id={item.id}
+      data-visual={visual}
+      transform={`translate(${item.x}, ${item.z}) rotate(${-item.rotationYDeg})`}
+      style={{ cursor: 'move' }}
+      onPointerDown={handlePointerDown}
+    >
+      <title>{formatFurnitureTooltip(item)}</title>
+
+      {item.clearanceZoneCm && item.clearanceZoneCm > 0 && (
+        <rect
+          x={-item.widthCm / 2}
+          y={item.depthCm / 2}
+          width={item.widthCm}
+          height={item.clearanceZoneCm}
+          rx={2}
+          fill={
+            hasClearanceBlocked
+              ? 'rgba(239, 68, 68, 0.18)'
+              : isSelected
+              ? 'rgba(56, 189, 248, 0.14)'
+              : 'rgba(245, 158, 11, 0.08)'
+          }
+          stroke={
+            hasClearanceBlocked
+              ? '#ef4444'
+              : isSelected
+              ? '#38bdf8'
+              : '#f59e0b'
+          }
+          strokeWidth={isSelected || hasClearanceBlocked ? 2 : 1.2}
+          strokeDasharray="4 3"
+          pointerEvents="none"
+        />
+      )}
+
+      {visual === 'boconcept-osaka' && isOsakaOpen(item) ? (
+        <>
+          {parts.map((part) => {
+            const isMattress = part.id === 'mattress-open';
+            return (
+              <rect
+                key={part.id}
+                data-part={part.id}
+                x={part.cx - part.widthCm / 2}
+                y={part.cz - part.depthCm / 2}
+                width={part.widthCm}
+                height={part.depthCm}
+                rx={isMattress ? 3 : 4}
+                fill={
+                  isMattress
+                    ? hasCollision
+                      ? 'rgba(239, 68, 68, 0.38)'
+                      : '#e2ded5'
+                    : fillCol
+                }
+                fillOpacity={isMattress ? 0.82 : hasCollision ? 0.9 : 0.85}
+                stroke={strokeCol}
+                strokeWidth={isMattress ? 1.2 : strokeW}
+              />
+            );
+          })}
+          <line
+            x1={-item.widthCm / 2 + 18}
+            y1={0}
+            x2={item.widthCm / 2 - 18}
+            y2={0}
+            stroke="rgba(71, 85, 105, 0.45)"
+            strokeWidth={1}
+            strokeDasharray="4 3"
+          />
+        </>
+      ) : (
+        parts.map((part) => (
+          <rect
+            key={part.id}
+            data-part={part.id}
+            x={part.cx - part.widthCm / 2}
+            y={part.cz - part.depthCm / 2}
+            width={part.widthCm}
+            height={part.depthCm}
+            rx={part.id.startsWith('chair') ? 2 : 4}
+            fill={fillCol}
+            fillOpacity={
+              hasCollision
+                ? 0.9
+                : part.id.startsWith('chair')
+                ? 0.62
+                : 0.78
+            }
+            stroke={strokeCol}
+            strokeWidth={part.id.startsWith('chair') ? 1.1 : strokeW}
+          />
+        ))
+      )}
+
+      {visual === 'bed' && (
+        <>
+          <rect
+            x={-item.widthCm / 2}
+            y={-item.depthCm / 2}
+            width={item.widthCm}
+            height={bedHeadboardDepthCm(item.depthCm)}
+            rx={2}
+            fill="rgba(15, 23, 42, 0.32)"
+            pointerEvents="none"
+          />
+          {item.widthCm >= 140 ? (
+            <>
+              <rect
+                x={-item.widthCm * 0.38}
+                y={-item.depthCm / 2 + bedHeadboardDepthCm(item.depthCm) + 5}
+                width={item.widthCm * 0.32}
+                height={22}
+                rx={4}
+                fill="rgba(255, 255, 255, 0.35)"
+                pointerEvents="none"
+              />
+              <rect
+                x={item.widthCm * 0.06}
+                y={-item.depthCm / 2 + bedHeadboardDepthCm(item.depthCm) + 5}
+                width={item.widthCm * 0.32}
+                height={22}
+                rx={4}
+                fill="rgba(255, 255, 255, 0.35)"
+                pointerEvents="none"
+              />
+            </>
+          ) : (
+            <rect
+              x={-item.widthCm * 0.32}
+              y={-item.depthCm / 2 + bedHeadboardDepthCm(item.depthCm) + 5}
+              width={item.widthCm * 0.64}
+              height={22}
+              rx={4}
+              fill="rgba(255, 255, 255, 0.35)"
+              pointerEvents="none"
+            />
+          )}
+        </>
+      )}
+
+      {visual !== 'sectional-sofa' && (
+        <line
+          x1={-item.widthCm / 2 + 8}
+          y1={item.depthCm / 2 - 4}
+          x2={item.widthCm / 2 - 8}
+          y2={item.depthCm / 2 - 4}
+          stroke="rgba(255,255,255,0.5)"
+          strokeWidth={2}
+        />
+      )}
+    </g>
+  );
+});
+
 export const FurnitureLayer = React.memo(function FurnitureLayer({
   setDragState,
   clientToWorldCm,
@@ -162,232 +355,173 @@ export const FurnitureLayer = React.memo(function FurnitureLayer({
   const selectedId = useFloorplanStore((s) => s.selectedId);
   const selectedIds = useFloorplanStore((s) => s.selectedIds);
   const selectedType = useFloorplanStore((s) => s.selectedType);
-  const activeTool = useFloorplanStore((s) => s.activeTool);
-  const selectEntity = useFloorplanStore((s) => s.selectEntity);
-  const toggleSelectFurniture = useFloorplanStore((s) => s.toggleSelectFurniture);
 
   const levelFurniture = React.useMemo(
     () => furniture.filter((f) => getEntityLevelId(f) === activeLevelId),
     [furniture, activeLevelId]
   );
 
+  const handleItemPointerDown = React.useCallback(
+    (e: React.PointerEvent<SVGGElement>, item: FurnitureItem) => {
+      const state = useFloorplanStore.getState();
+      if (state.activeTool !== 'select') return;
+      e.stopPropagation();
+      if (e.shiftKey) {
+        state.toggleSelectFurniture(item.id);
+        return;
+      }
+      if (
+        !(
+          state.selectedType === 'furniture' &&
+          state.selectedIds.length > 1 &&
+          state.selectedIds.includes(item.id)
+        )
+      ) {
+        state.selectEntity(item.id, 'furniture');
+      }
+      const pt = clientToWorldCm(e.clientX, e.clientY);
+      setDragState({
+        type: 'furniture',
+        furnitureId: item.id,
+        offsetX: pt.x - item.x,
+        offsetZ: pt.z - item.z,
+        anchorStartX: item.x,
+        anchorStartZ: item.z,
+      });
+    },
+    [clientToWorldCm, setDragState]
+  );
+
   return (
     <>
       {levelFurniture.map((item) => {
-        const report = collisionReports[item.id];
-        const hasCollision = report?.hasCollision ?? false;
-        const hasClearanceBlocked =
-          report?.issues.some((i) => i.type === 'clearance-blocked') ?? false;
         const isSelected =
           selectedType === 'furniture' &&
           (selectedIds.includes(item.id) || selectedId === item.id);
-        const visual = resolveFurnitureVisual(item);
-        const parts = layoutFurnitureParts(item);
-        const fillCol = hasCollision ? 'rgba(239, 68, 68, 0.38)' : item.color;
-        const strokeCol = hasCollision
-          ? '#ef4444'
-          : isSelected
-          ? '#38bdf8'
-          : '#e2e8f0';
-        const strokeW = isSelected || hasCollision ? 3 : 1.5;
-
         return (
-          <g
+          <FurnitureItem2D
             key={item.id}
-            data-furniture-id={item.id}
-            data-visual={visual}
-            transform={`translate(${item.x}, ${item.z}) rotate(${-item.rotationYDeg})`}
-            style={{ cursor: 'move' }}
-            onPointerDown={(e) => {
-              if (activeTool !== 'select') return;
-              e.stopPropagation();
-              if (e.shiftKey) {
-                toggleSelectFurniture(item.id);
-                return;
-              }
-              if (
-                !(
-                  selectedType === 'furniture' &&
-                  selectedIds.length > 1 &&
-                  selectedIds.includes(item.id)
-                )
-              ) {
-                selectEntity(item.id, 'furniture');
-              }
-              const pt = clientToWorldCm(e.clientX, e.clientY);
-              setDragState({
-                type: 'furniture',
-                furnitureId: item.id,
-                offsetX: pt.x - item.x,
-                offsetZ: pt.z - item.z,
-                anchorStartX: item.x,
-                anchorStartZ: item.z,
-              });
-            }}
-          >
-            {item.clearanceZoneCm && item.clearanceZoneCm > 0 && (
-              <rect
-                x={-item.widthCm / 2}
-                y={item.depthCm / 2}
-                width={item.widthCm}
-                height={item.clearanceZoneCm}
-                rx={2}
-                fill={
-                  hasClearanceBlocked
-                    ? 'rgba(239, 68, 68, 0.18)'
-                    : isSelected
-                    ? 'rgba(56, 189, 248, 0.14)'
-                    : 'rgba(245, 158, 11, 0.08)'
-                }
-                stroke={
-                  hasClearanceBlocked
-                    ? '#ef4444'
-                    : isSelected
-                    ? '#38bdf8'
-                    : '#f59e0b'
-                }
-                strokeWidth={isSelected || hasClearanceBlocked ? 2 : 1.2}
-                strokeDasharray="4 3"
-                pointerEvents="none"
-              />
-            )}
-
-            {visual === 'boconcept-osaka' && isOsakaOpen(item) ? (
-              <>
-                {parts.map((part) => {
-                  const isMattress = part.id === 'mattress-open';
-                  return (
-                    <rect
-                      key={part.id}
-                      data-part={part.id}
-                      x={part.cx - part.widthCm / 2}
-                      y={part.cz - part.depthCm / 2}
-                      width={part.widthCm}
-                      height={part.depthCm}
-                      rx={isMattress ? 3 : 4}
-                      fill={isMattress ? (hasCollision ? 'rgba(239, 68, 68, 0.38)' : '#e2ded5') : fillCol}
-                      fillOpacity={isMattress ? 0.82 : hasCollision ? 0.9 : 0.85}
-                      stroke={strokeCol}
-                      strokeWidth={isMattress ? 1.2 : strokeW}
-                    />
-                  );
-                })}
-                <line
-                  x1={-item.widthCm / 2 + 18}
-                  y1={0}
-                  x2={item.widthCm / 2 - 18}
-                  y2={0}
-                  stroke="rgba(71, 85, 105, 0.45)"
-                  strokeWidth={1}
-                  strokeDasharray="4 3"
-                />
-              </>
-            ) : (
-              parts.map((part) => (
-                <rect
-                  key={part.id}
-                  data-part={part.id}
-                  x={part.cx - part.widthCm / 2}
-                  y={part.cz - part.depthCm / 2}
-                  width={part.widthCm}
-                  height={part.depthCm}
-                  rx={part.id.startsWith('chair') ? 2 : 4}
-                  fill={fillCol}
-                  fillOpacity={
-                    hasCollision
-                      ? 0.9
-                      : part.id.startsWith('chair')
-                      ? 0.62
-                      : 0.78
-                  }
-                  stroke={strokeCol}
-                  strokeWidth={part.id.startsWith('chair') ? 1.1 : strokeW}
-                />
-              ))
-            )}
-
-            {visual === 'bed' && (
-              <>
-                <rect
-                  x={-item.widthCm / 2}
-                  y={-item.depthCm / 2}
-                  width={item.widthCm}
-                  height={bedHeadboardDepthCm(item.depthCm)}
-                  rx={2}
-                  fill="rgba(15, 23, 42, 0.32)"
-                  pointerEvents="none"
-                />
-                {item.widthCm >= 140 ? (
-                  <>
-                    <rect
-                      x={-item.widthCm * 0.38}
-                      y={-item.depthCm / 2 + bedHeadboardDepthCm(item.depthCm) + 5}
-                      width={item.widthCm * 0.32}
-                      height={22}
-                      rx={4}
-                      fill="rgba(255, 255, 255, 0.35)"
-                      pointerEvents="none"
-                    />
-                    <rect
-                      x={item.widthCm * 0.06}
-                      y={-item.depthCm / 2 + bedHeadboardDepthCm(item.depthCm) + 5}
-                      width={item.widthCm * 0.32}
-                      height={22}
-                      rx={4}
-                      fill="rgba(255, 255, 255, 0.35)"
-                      pointerEvents="none"
-                    />
-                  </>
-                ) : (
-                  <rect
-                    x={-item.widthCm * 0.32}
-                    y={-item.depthCm / 2 + bedHeadboardDepthCm(item.depthCm) + 5}
-                    width={item.widthCm * 0.64}
-                    height={22}
-                    rx={4}
-                    fill="rgba(255, 255, 255, 0.35)"
-                    pointerEvents="none"
-                  />
-                )}
-              </>
-            )}
-
-            {visual !== 'sectional-sofa' && (
-              <line
-                x1={-item.widthCm / 2 + 8}
-                y1={item.depthCm / 2 - 4}
-                x2={item.widthCm / 2 - 8}
-                y2={item.depthCm / 2 - 4}
-                stroke="rgba(255,255,255,0.5)"
-                strokeWidth={2}
-              />
-            )}
-
-            <text
-              x={0}
-              y={-3}
-              textAnchor="middle"
-              fill="#ffffff"
-              fontSize="11"
-              fontWeight={700}
-              pointerEvents="none"
-            >
-              {item.name}
-            </text>
-            <text
-              x={0}
-              y={11}
-              textAnchor="middle"
-              fill="#e2e8f0"
-              fontSize="9.5"
-              pointerEvents="none"
-            >
-              {item.widthCm} × {item.depthCm} cm (H {item.heightCm})
-            </text>
-          </g>
+            item={item}
+            report={collisionReports[item.id]}
+            isSelected={isSelected}
+            onPointerDown={handleItemPointerDown}
+          />
         );
       })}
     </>
+  );
+});
+
+const FurnitureLabelItem2D = React.memo(function FurnitureLabelItem2D({
+  item,
+  isSelected,
+  hasCollision,
+}: {
+  item: FurnitureItem;
+  isSelected: boolean;
+  hasCollision: boolean;
+}) {
+  const layout = layoutFurnitureLabel({
+    name: item.name,
+    widthCm: item.widthCm,
+    depthCm: item.depthCm,
+    heightCm: item.heightCm,
+    rotationYDeg: item.rotationYDeg,
+    color: item.color,
+    isSelected,
+    hasCollision,
+  });
+
+  if (!layout.visible || !layout.nameText) return null;
+
+  const outlineProps = layout.useStrokeOutline
+    ? {
+        paintOrder: 'stroke' as const,
+        stroke: layout.strokeColor,
+        strokeWidth: 3.2,
+        strokeLinejoin: 'round' as const,
+      }
+    : {};
+
+  const hasDims = Boolean(layout.dimensionText);
+
+  return (
+    <g
+      data-furniture-label-id={item.id}
+      data-selected={isSelected ? 'true' : undefined}
+      transform={`translate(${item.x}, ${item.z}) rotate(${layout.rotationDeg})`}
+      pointerEvents="none"
+    >
+      <text
+        x={0}
+        y={hasDims ? -layout.dimensionFontSize * 0.35 : layout.fontSize * 0.35}
+        textAnchor="middle"
+        fill={layout.textColor}
+        fontSize={layout.fontSize}
+        fontWeight={700}
+        {...outlineProps}
+      >
+        {layout.nameText}
+      </text>
+      {layout.dimensionText && (
+        <text
+          x={0}
+          y={layout.dimensionFontSize + 2}
+          textAnchor="middle"
+          fill={layout.subTextColor}
+          fontSize={layout.dimensionFontSize}
+          {...outlineProps}
+        >
+          {layout.dimensionText}
+        </text>
+      )}
+    </g>
+  );
+});
+
+export const FurnitureLabelsLayer = React.memo(function FurnitureLabelsLayer() {
+  const furniture = useFloorplanStore((s) => s.furniture);
+  const activeLevelId = useFloorplanStore((s) => s.activeLevelId);
+  const collisionReports = useFloorplanStore((s) => s.collisionReports);
+  const selectedId = useFloorplanStore((s) => s.selectedId);
+  const selectedIds = useFloorplanStore((s) => s.selectedIds);
+  const selectedType = useFloorplanStore((s) => s.selectedType);
+
+  const levelFurniture = React.useMemo(
+    () => furniture.filter((f) => getEntityLevelId(f) === activeLevelId),
+    [furniture, activeLevelId]
+  );
+
+  const orderedFurniture = React.useMemo(() => {
+    const unselected: FurnitureItem[] = [];
+    const selected: FurnitureItem[] = [];
+    for (const item of levelFurniture) {
+      const isSel =
+        selectedType === 'furniture' &&
+        (selectedIds.includes(item.id) || selectedId === item.id);
+      if (isSel) selected.push(item);
+      else unselected.push(item);
+    }
+    return [...unselected, ...selected];
+  }, [levelFurniture, selectedType, selectedIds, selectedId]);
+
+  return (
+    <g data-testid="furniture-labels-layer" pointerEvents="none">
+      {orderedFurniture.map((item) => {
+        const isSelected =
+          selectedType === 'furniture' &&
+          (selectedIds.includes(item.id) || selectedId === item.id);
+        const hasCollision = collisionReports[item.id]?.hasCollision ?? false;
+        return (
+          <FurnitureLabelItem2D
+            key={item.id}
+            item={item}
+            isSelected={isSelected}
+            hasCollision={hasCollision}
+          />
+        );
+      })}
+    </g>
   );
 });
 

@@ -177,15 +177,12 @@ export function createHistoryActions(deps: StoreDeps): HistoryActions {
       if (typeof localStorage !== 'undefined') {
         const json = localStorage.getItem('wohnung_autosave');
         if (json) {
-          const ok = get().importJson(json);
+          const ok = get().importJson(json, {
+            recordHistory: false,
+            clearHistory: true,
+          });
           if (ok) {
-            set({
-              undoStack: [],
-              redoStack: [],
-              canUndo: false,
-              canRedo: false,
-              persistenceError: null,
-            });
+            set({ persistenceError: null });
             return true;
           } else {
             try {
@@ -375,27 +372,40 @@ export function createHistoryActions(deps: StoreDeps): HistoryActions {
     return JSON.stringify(payload, null, 2);
   },
 
-  importJson: (jsonStr) => {
+  importJson: (jsonStr, options) => {
     const parsed = parsePlanJson(jsonStr);
     if (!parsed) return false;
     const { importedWasDataUrl, variants, activeVariantId, levels, stairs, ...plan } = parsed;
     const normalizedLevels = normalizeLevels(levels);
     const activeLevelId =
       normalizedLevels.find((l) => l.index === 0)?.id ?? normalizedLevels[0].id;
-    setWithCollisions({
-      ...plan,
-      levels: normalizedLevels,
-      activeLevelId,
-      stairs: stairs ?? [],
-      layoutVariants: variants,
-      activeVariantId,
-      ghostVariantId: null,
-      selectedId: null,
-      selectedIds: [],
-      selectedType: null,
-      selectedRoomId: null,
-      activeAlignmentGuides: [],
-    });
+    const clearHistory = options?.clearHistory === true;
+    const recordHistory = clearHistory ? false : (options?.recordHistory ?? true);
+    setWithCollisions(
+      {
+        ...plan,
+        levels: normalizedLevels,
+        activeLevelId,
+        stairs: stairs ?? [],
+        layoutVariants: variants,
+        activeVariantId,
+        ghostVariantId: null,
+        selectedId: null,
+        selectedIds: [],
+        selectedType: null,
+        selectedRoomId: null,
+        activeAlignmentGuides: [],
+        ...(clearHistory
+          ? {
+              undoStack: [],
+              redoStack: [],
+              canUndo: false,
+              canRedo: false,
+            }
+          : {}),
+      },
+      recordHistory
+    );
     const importedImage = plan.backgroundImage;
     if (importedImage?.imageId) {
       const imageId = importedImage.imageId;

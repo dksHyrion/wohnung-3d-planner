@@ -15,6 +15,7 @@ import { getWallGeometry } from '../../core/wallMath';
 import { createDefaultFixture, WALL_FIXTURE_TYPES } from '../../core/mepFixtures';
 import { WALL_FINISH_TYPES } from '../../core/materials/wallFinishes';
 import type { Wall, WallFinishType } from '../../core/types';
+import { NumberField } from '../common/NumberField';
 
 export function WallInspector({ selectedWall }: { selectedWall: Wall }) {
   const { t } = useTranslation();
@@ -47,7 +48,7 @@ export function WallInspector({ selectedWall }: { selectedWall: Wall }) {
   const start = corners.find((c) => c.id === selectedWall.startCornerId);
   const end = corners.find((c) => c.id === selectedWall.endCornerId);
   const lengthCm =
-    start && end ? Math.round(getWallGeometry(start, end).lengthCm) : 100;
+    start && end ? getWallGeometry(start, end).lengthCm : 100;
   const wallOpenings = openings.filter(
     (o) => o.wallId === selectedWall.id
   );
@@ -70,16 +71,13 @@ export function WallInspector({ selectedWall }: { selectedWall: Wall }) {
       <div className="form-grid">
         <div className="form-field full">
           <label htmlFor={idLength} className="form-label">{t('inspector.wall.lengthLabel')}</label>
-          <input
+          <NumberField
             id={idLength}
-            type="number"
             min={10}
             step={1}
-            className="number-input"
+            maxDecimals={1}
             value={lengthCm}
-            onChange={(e) =>
-              updateWallLengthCm(selectedWall.id, Number(e.target.value))
-            }
+            onCommit={(val) => updateWallLengthCm(selectedWall.id, val)}
           />
           <div style={{ fontSize: '0.68rem', color: '#94a3b8', marginTop: '4px' }}>
             {t('inspector.wall.endpointInfo', {
@@ -91,16 +89,15 @@ export function WallInspector({ selectedWall }: { selectedWall: Wall }) {
 
         <div className="form-field">
           <label htmlFor={idThickness} className="form-label">{t('inspector.wall.thicknessLabel')}</label>
-          <input
+          <NumberField
             id={idThickness}
-            type="number"
             min={5}
             step={1}
-            className="number-input"
+            maxDecimals={1}
             value={selectedWall.thicknessCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateWallProps(selectedWall.id, {
-                thicknessCm: Number(e.target.value),
+                thicknessCm: val,
               })
             }
           />
@@ -108,16 +105,15 @@ export function WallInspector({ selectedWall }: { selectedWall: Wall }) {
 
         <div className="form-field">
           <label htmlFor={idHeight} className="form-label">{t('inspector.wall.heightLabel')}</label>
-          <input
+          <NumberField
             id={idHeight}
-            type="number"
             min={50}
             step={5}
-            className="number-input"
+            maxDecimals={1}
             value={selectedWall.heightCm}
-            onChange={(e) =>
+            onCommit={(val) =>
               updateWallProps(selectedWall.id, {
-                heightCm: Number(e.target.value),
+                heightCm: val,
               })
             }
           />
@@ -281,17 +277,16 @@ export function WallInspector({ selectedWall }: { selectedWall: Wall }) {
               <label htmlFor={idKnee} className="form-label">
                 {t('inspector.wall.kneeWallHeight')}
               </label>
-              <input
+              <NumberField
                 id={idKnee}
-                type="number"
                 min={0}
                 max={250}
                 step={5}
-                className="number-input"
+                maxDecimals={1}
                 value={wallRoofSlope.kneeWallHeightCm}
-                onChange={(e) =>
+                onCommit={(val) =>
                   updateRoofSlope(wallRoofSlope.id, {
-                    kneeWallHeightCm: Number(e.target.value),
+                    kneeWallHeightCm: val,
                   })
                 }
               />
@@ -300,17 +295,16 @@ export function WallInspector({ selectedWall }: { selectedWall: Wall }) {
               <label htmlFor={idPitch} className="form-label">
                 {t('inspector.wall.pitchDeg')}
               </label>
-              <input
+              <NumberField
                 id={idPitch}
-                type="number"
                 min={5}
                 max={75}
                 step={1}
-                className="number-input"
+                maxDecimals={1}
                 value={wallRoofSlope.pitchDeg}
-                onChange={(e) =>
+                onCommit={(val) =>
                   updateRoofSlope(wallRoofSlope.id, {
-                    pitchDeg: Number(e.target.value),
+                    pitchDeg: val,
                   })
                 }
               />

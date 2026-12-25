@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   EffectComposer,
   N8AO,
@@ -20,13 +20,25 @@ const Composer = EffectComposer as unknown as React.FC<{
   children?: React.ReactNode;
 }>;
 
-export const PostFX3D: React.FC = () => {
+export interface PostFX3DProps {
+  onMounted?: () => void;
+}
+
+export const PostFX3D: React.FC<PostFX3DProps> = ({ onMounted }) => {
   const qualityMode = useFloorplanStore((s) => s.qualityMode);
   const timeOfDay = useFloorplanStore((s) => s.timeOfDay);
   const renderTheme = useFloorplanStore((s) => s.renderTheme);
 
   const mood = useMemo(() => interpolateMood(timeOfDay), [timeOfDay]);
   const isBeauty = qualityMode === 'beauty' && renderTheme === 'studio';
+
+  useEffect(() => {
+    if (!isBeauty) return;
+    onMounted?.();
+    return () => {
+      onMounted?.();
+    };
+  }, [isBeauty, onMounted]);
 
   if (!isBeauty) {
     return null;
@@ -52,3 +64,5 @@ export const PostFX3D: React.FC = () => {
     </Composer>
   );
 };
+
+export default PostFX3D;

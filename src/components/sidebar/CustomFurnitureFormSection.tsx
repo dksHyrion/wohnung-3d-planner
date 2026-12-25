@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
 import { PackagePlus, Plus } from 'lucide-react';
 import { useTranslation } from '../../i18n/useTranslation';
+import { NumberField } from '../common/NumberField';
 
 export interface CustomFurnitureInput {
   name: string;
@@ -70,39 +71,33 @@ export const CustomFurnitureFormSection: React.FC<
           <label htmlFor={idCustomWidth} className="form-label">
             {t('inspector.customFurniture.width')}
           </label>
-          <input
+          <NumberField
             id={idCustomWidth}
-            type="number"
             min={1}
-            className="number-input"
             value={customWidthCm}
-            onChange={(e) => setCustomWidthCm(Number(e.target.value))}
+            onCommit={setCustomWidthCm}
           />
         </div>
         <div className="form-field">
           <label htmlFor={idCustomHeight} className="form-label">
             {t('inspector.customFurniture.height')}
           </label>
-          <input
+          <NumberField
             id={idCustomHeight}
-            type="number"
             min={1}
-            className="number-input"
             value={customHeightCm}
-            onChange={(e) => setCustomHeightCm(Number(e.target.value))}
+            onCommit={setCustomHeightCm}
           />
         </div>
         <div className="form-field">
           <label htmlFor={idCustomDepth} className="form-label">
             {t('inspector.customFurniture.depth')}
           </label>
-          <input
+          <NumberField
             id={idCustomDepth}
-            type="number"
             min={1}
-            className="number-input"
             value={customDepthCm}
-            onChange={(e) => setCustomDepthCm(Number(e.target.value))}
+            onCommit={setCustomDepthCm}
           />
         </div>
         <div className="form-field">

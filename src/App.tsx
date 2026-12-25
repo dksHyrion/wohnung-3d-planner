@@ -1,12 +1,19 @@
-import React, { Suspense, useEffect, useLayoutEffect } from 'react';
+import React, { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { floorplanStoreGeneration, useFloorplanStore } from './store/useFloorplanStore';
-import { createAutosaveScheduler, restoreAutosaveForGeneration } from './store/autosave';
-import { adoptPlanFileIfBrowserHasOnlyExample } from './store/planFile';
 import {
-  decodeFloorplanFromUrlHash,
-  extractPlanHashParam,
-} from './core/export/urlSnapshot';
+  AUTOSAVE_BEFORE_SHARED_KEY,
+  AUTOSAVE_STORAGE_KEY,
+  createAppPersistenceController,
+  createNormalPlanSession,
+  hasBackupBeforeSharedContent,
+  stripPlanHashFromUrl,
+  type SharedPlanSessionState,
+} from './store/autosave';
+import { readPlanFile } from './store/planFile';
+import { decodeFloorplanFromUrlHash } from './core/export/urlSnapshot';
+import { createKeyboardShortcutController } from './core/keyboardShortcuts';
 import { TopBar } from './components/layout/TopBar';
+import { ConfirmDialog } from './components/layout/ConfirmDialog';
 import { FloorplanCanvas2D } from './components/editor2d/FloorplanCanvas2D';
 import { InspectorSidebar } from './components/sidebar/InspectorSidebar';
 import { MobileNoticeBanner } from './components/layout/MobileNoticeBanner';
@@ -16,12 +23,87 @@ const LazyScene3D = React.lazy(() =>
   import('./components/viewer3d/Scene3D').then((m) => ({ default: m.Scene3D }))
 );
 
+function readLocalStorageKeySafe(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface SharedPlanBannerProps {
+  visible: boolean;
+  onAdopt: () => void;
+  onReturn: () => void;
+  errorMessage?: string | null;
+}
+
+export const SharedPlanBanner: React.FC<SharedPlanBannerProps> = ({
+  visible,
+  onAdopt,
+  onReturn,
+  errorMessage,
+}) => {
+  const { t } = useTranslation();
+  if (!visible) return null;
+
+  return (
+    <div
+      className="shared-plan-banner"
+      role="status"
+      aria-live="polite"
+      data-testid="shared-plan-banner"
+    >
+      <span className="shared-plan-banner-text">
+        {t('planSafety.sharedBannerText')}
+      </span>
+      <div className="shared-plan-banner-actions">
+        <button
+          type="button"
+          className="btn active"
+          onClick={onAdopt}
+          data-testid="shared-plan-adopt"
+        >
+          {t('planSafety.adoptSharedButton')}
+        </button>
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={onReturn}
+          data-testid="shared-plan-return"
+        >
+          {t('planSafety.returnToOwnButton')}
+        </button>
+      </div>
+      {errorMessage && (
+        <div
+          role="alert"
+          data-testid="shared-plan-error"
+          style={{ color: '#fca5a5', fontWeight: 500, flexBasis: '100%' }}
+        >
+          {errorMessage}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const App: React.FC = () => {
   const { t, language } = useTranslation();
   const viewMode = useFloorplanStore((s) => s.viewMode);
-  const undo = useFloorplanStore((s) => s.undo);
-  const redo = useFloorplanStore((s) => s.redo);
   const saveToLocalStorage = useFloorplanStore((s) => s.saveToLocalStorage);
+  const [sharedSession, setSharedSession] = useState<SharedPlanSessionState>(
+    createNormalPlanSession
+  );
+  const [hasBackupBeforeShared, setHasBackupBeforeShared] = useState<boolean>(() =>
+    hasBackupBeforeSharedContent(readLocalStorageKeySafe(AUTOSAVE_BEFORE_SHARED_KEY))
+  );
+  const [confirmOverwriteBackup, setConfirmOverwriteBackup] = useState<boolean>(false);
+  const [adoptError, setAdoptError] = useState<string | null>(null);
+  const [restoreBackupError, setRestoreBackupError] = useState<string | null>(null);
+  const persistenceRef = useRef<ReturnType<typeof createAppPersistenceController> | null>(
+    null
+  );
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -31,127 +113,104 @@ export const App: React.FC = () => {
   }, [language, t]);
 
   useEffect(() => {
+    const controller = createKeyboardShortcutController({
+      getState: () => useFloorplanStore.getState(),
+    });
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement ||
-        (e.target instanceof HTMLElement && e.target.isContentEditable)
-      ) {
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
-        e.preventDefault();
-        if (e.shiftKey) {
-          redo();
-        } else {
-          undo();
-        }
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
-        e.preventDefault();
-        redo();
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        const state = useFloorplanStore.getState();
-        if (!state.selectedId || !state.selectedType) return;
-        e.preventDefault();
-        if (state.selectedType === 'furniture') {
-          if (state.selectedIds.length > 1) {
-            state.removeSelectedFurniture(state.selectedIds);
-          } else {
-            state.removeFurniture(state.selectedId);
-          }
-        } else if (state.selectedType === 'opening') {
-          state.removeOpening(state.selectedId);
-        } else if (state.selectedType === 'wall') {
-          state.removeWall(state.selectedId);
-        } else if (state.selectedType === 'corner') {
-          state.removeCorner(state.selectedId);
-        } else if (state.selectedType === 'rug') {
-          state.removeRug(state.selectedId);
-        } else if (state.selectedType === 'stair') {
-          state.removeStair(state.selectedId);
-        } else if (state.selectedType === 'fixture') {
-          state.removeFixture(state.selectedId);
-        }
-      } else if (e.key === 'Escape') {
-        const state = useFloorplanStore.getState();
-        if (state.activeTool !== 'calibrate-scale') {
-          if (state.activeTool !== 'select') {
-            state.setActiveTool('select');
-          } else if (state.selectedId) {
-            state.selectEntity(null, null);
-          }
-        }
-      } else if (e.key === '?' || (e.shiftKey && e.key === '/')) {
-        e.preventDefault();
-        useFloorplanStore.getState().toggleKeyboardShortcuts();
-      }
+      controller.handleKeyDown(e);
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo]);
+  }, []);
 
   useLayoutEffect(() => {
-    let cancelled = false;
-    const rawHash = typeof window !== 'undefined' ? window.location.hash : '';
-    const hasSharedHash = extractPlanHashParam(rawHash) !== null;
-
-    const restoreLocalFallback = () => {
-      restoreAutosaveForGeneration(floorplanStoreGeneration, () =>
-        useFloorplanStore.getState().loadFromLocalStorage()
-      );
-      void adoptPlanFileIfBrowserHasOnlyExample({
-        exportJson: () => useFloorplanStore.getState().exportJson(),
-        importJson: (json) => useFloorplanStore.getState().importJson(json),
-        save: (json) => useFloorplanStore.getState().saveToLocalStorage(json),
-      });
-    };
-
-    let suppressAutosave = false;
-    const scheduler = createAutosaveScheduler((json) => {
-      useFloorplanStore.getState().saveToLocalStorage(json);
-    });
-    const unsub = useFloorplanStore.subscribe((state, prev) => {
-      if (suppressAutosave) return;
-      scheduler.notify(prev, state, () => useFloorplanStore.getState().exportJson());
-    });
-
-    if (hasSharedHash) {
-      void decodeFloorplanFromUrlHash(rawHash).then((sharedPlan) => {
-        if (cancelled) return;
-        if (sharedPlan) {
-          suppressAutosave = true;
-          try {
-            useFloorplanStore.getState().importJson(JSON.stringify(sharedPlan));
-          } finally {
-            suppressAutosave = false;
-          }
-          return;
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: floorplanStoreGeneration,
+      getLocationHash: () =>
+        typeof window !== 'undefined' ? window.location.hash : '',
+      stripPlanHash: () => {
+        if (typeof window === 'undefined' || !window.history?.replaceState) return;
+        const nextUrl = stripPlanHashFromUrl(window.location.href);
+        if (nextUrl !== window.location.href) {
+          window.history.replaceState(window.history.state, '', nextUrl);
         }
-        restoreLocalFallback();
-      });
-    } else {
-      restoreLocalFallback();
-    }
+      },
+      decodeSharedHash: decodeFloorplanFromUrlHash,
+      readLocalSavedPlan: () => readLocalStorageKeySafe(AUTOSAVE_STORAGE_KEY),
+      readLocalBackupBeforeShared: () =>
+        readLocalStorageKeySafe(AUTOSAVE_BEFORE_SHARED_KEY),
+      writeLocalBackupBeforeShared: (json) => {
+        try {
+          if (typeof localStorage === 'undefined') return false;
+          localStorage.setItem(AUTOSAVE_BEFORE_SHARED_KEY, json);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      readPlanFile,
+      onSessionChange: (next) => {
+        setSharedSession(next);
+      },
+      onBackupChange: (hasBackup) => {
+        setHasBackupBeforeShared(hasBackup);
+      },
+    });
+    persistenceRef.current = controller;
+    void controller.start();
 
-    const writePlan = () => {
-      scheduler.flush();
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      controller.handleBeforeUnload(e);
     };
     const handleHide = () => {
-      if (document.visibilityState === 'hidden') writePlan();
+      if (document.visibilityState === 'hidden') controller.flush();
     };
-    window.addEventListener('beforeunload', writePlan);
+    window.addEventListener('beforeunload', handleBeforeUnload);
     document.addEventListener('visibilitychange', handleHide);
     return () => {
-      cancelled = true;
-      unsub();
-      scheduler.flush();
-      window.removeEventListener('beforeunload', writePlan);
+      persistenceRef.current = null;
+      controller.dispose();
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       document.removeEventListener('visibilitychange', handleHide);
     };
   }, [saveToLocalStorage]);
+
+  const performAdoptShared = (allowOverwriteBackup: boolean) => {
+    const controller = persistenceRef.current;
+    if (!controller) return;
+    setAdoptError(null);
+    const res = controller.handleAdoptSharedPlan({ allowOverwriteBackup });
+    if (res.ok) {
+      setConfirmOverwriteBackup(false);
+      setRestoreBackupError(null);
+      return;
+    }
+    if (res.reason === 'confirm-overwrite-backup') {
+      setConfirmOverwriteBackup(true);
+      return;
+    }
+    setConfirmOverwriteBackup(false);
+    setAdoptError(t('planSafety.backupWriteError'));
+  };
+
+  const handleReturnToOwn = () => {
+    setAdoptError(null);
+    setConfirmOverwriteBackup(false);
+    persistenceRef.current?.handleReturnToOwnPlan();
+  };
+
+  const handleRestorePreviousOwnPlan = () => {
+    const controller = persistenceRef.current;
+    if (!controller) return;
+    setRestoreBackupError(null);
+    const res = controller.handleSwapWithBackupPlan();
+    if (!res.ok) {
+      setRestoreBackupError(t('planSafety.restoreBackupError'));
+    }
+  };
 
   const show2D = viewMode === '2d' || viewMode === 'split';
   const show3D =
@@ -162,7 +221,25 @@ export const App: React.FC = () => {
       <a href="#main-content" className="skip-link">
         {t('common.skipToMain')}
       </a>
-      <TopBar />
+      <TopBar
+        hasBackupBeforeShared={hasBackupBeforeShared}
+        onRestoreBackupBeforeShared={handleRestorePreviousOwnPlan}
+        backupError={restoreBackupError}
+      />
+      <SharedPlanBanner
+        visible={sharedSession.showBanner}
+        onAdopt={() => performAdoptShared(false)}
+        onReturn={handleReturnToOwn}
+        errorMessage={adoptError}
+      />
+      <ConfirmDialog
+        isOpen={confirmOverwriteBackup}
+        title={t('planSafety.overwriteBackupTitle')}
+        message={t('planSafety.overwriteBackupMessage')}
+        confirmLabel={t('planSafety.overwriteBackupConfirm')}
+        onCancel={() => setConfirmOverwriteBackup(false)}
+        onConfirm={() => performAdoptShared(true)}
+      />
       <MobileNoticeBanner />
       <main id="main-content" tabIndex={-1} className="workspace-main">
         <div className="viewports-area">

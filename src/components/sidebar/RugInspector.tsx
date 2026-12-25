@@ -4,6 +4,7 @@ import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useContinuousUndo } from '../../hooks/useContinuousUndo';
 import type { AreaRug } from '../../core/types';
+import { NumberField } from '../common/NumberField';
 
 export const RUG_COLOR_PRESETS: Array<{
   label: string;
@@ -63,75 +64,57 @@ export function RugInspector({ selectedRug }: { selectedRug: AreaRug }) {
 
         <div className="form-field">
           <label htmlFor={idWidth} className="form-label">{t('inspector.rug.width')}</label>
-          <input
+          <NumberField
             id={idWidth}
-            type="number"
             min={20}
             step={10}
-            className="number-input"
             value={selectedRug.widthCm}
-            onChange={(e) =>
-              updateRug(selectedRug.id, { widthCm: Number(e.target.value) })
-            }
+            onCommit={(val) => updateRug(selectedRug.id, { widthCm: val })}
           />
         </div>
 
         <div className="form-field">
           <label htmlFor={idDepth} className="form-label">{t('inspector.rug.depth')}</label>
-          <input
+          <NumberField
             id={idDepth}
-            type="number"
             min={20}
             step={10}
-            className="number-input"
             value={selectedRug.depthCm}
-            onChange={(e) =>
-              updateRug(selectedRug.id, { depthCm: Number(e.target.value) })
-            }
+            onCommit={(val) => updateRug(selectedRug.id, { depthCm: val })}
           />
         </div>
 
         <div className="form-field">
           <label htmlFor={idX} className="form-label">{t('inspector.rug.posX')}</label>
-          <input
+          <NumberField
             id={idX}
-            type="number"
             step={5}
-            className="number-input"
             value={selectedRug.x}
-            onChange={(e) =>
-              updateRug(selectedRug.id, { x: Number(e.target.value) })
-            }
+            onCommit={(val) => updateRug(selectedRug.id, { x: val })}
           />
         </div>
 
         <div className="form-field">
           <label htmlFor={idZ} className="form-label">{t('inspector.rug.posZ')}</label>
-          <input
+          <NumberField
             id={idZ}
-            type="number"
             step={5}
-            className="number-input"
             value={selectedRug.z}
-            onChange={(e) =>
-              updateRug(selectedRug.id, { z: Number(e.target.value) })
-            }
+            onCommit={(val) => updateRug(selectedRug.id, { z: val })}
           />
         </div>
 
         <div className="form-field">
           <label htmlFor={idRotation} className="form-label">{t('inspector.rug.rotation')}</label>
           <div style={{ display: 'flex', gap: '4px' }}>
-            <input
+            <NumberField
               id={idRotation}
-              type="number"
               step={15}
-              className="number-input"
               style={{ flex: 1 }}
               value={selectedRug.rotationYDeg ?? 0}
-              onChange={(e) =>
+              onCommit={(val) =>
                 updateRug(selectedRug.id, {
-                  rotationYDeg: Number(e.target.value),
+                  rotationYDeg: val,
                 })
               }
             />

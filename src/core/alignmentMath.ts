@@ -174,6 +174,7 @@ export function computeFurnitureAlignment(
         }
       }
     }
+    return { x: candidate.x, z: candidate.z, guides: [] };
   }
 
   // Case 2: Free-standing furniture in room -> snap X and Z axes independently

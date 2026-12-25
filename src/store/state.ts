@@ -198,6 +198,10 @@ export interface FloorplanState {
     deltaDeg: number,
     options?: { recordHistory?: boolean }
   ) => void;
+  duplicateFurniture: (
+    furnitureIds: string[],
+    options?: { offsetXCm?: number; offsetZCm?: number }
+  ) => string[];
   removeFurniture: (furnitureId: string) => void;
   removeSelectedFurniture: (furnitureIds: string[]) => void;
   toggleFurnitureRealStatus: (id: string) => void;
@@ -263,6 +267,9 @@ export interface FloorplanState {
   applyCalibration: (realDistanceCm: number) => void;
   cancelCalibration: () => void;
   exportJson: (options?: { includeOverlayImage?: boolean }) => string;
-  importJson: (jsonStr: string) => boolean;
+  importJson: (
+    jsonStr: string,
+    options?: { recordHistory?: boolean; clearHistory?: boolean }
+  ) => boolean;
   setLanguage: (lang: Language) => void;
 }

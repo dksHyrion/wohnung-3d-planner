@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { ThreeEvent } from '@react-three/fiber';
 import { Html, Edges } from '@react-three/drei';
 import { FurnitureItem, FurnitureCollisionReport } from '../../core/types';
+import { useTranslation } from '../../i18n/useTranslation';
+import { formatCollisionIssueMessage } from '../../i18n/collisionMessages';
 import { ArchitecturalFurniture3D } from './furniture/ArchitecturalFurniture3D';
 
 export interface FurnitureMesh3DProps {
@@ -16,7 +18,59 @@ export interface FurnitureMesh3DProps {
   ) => void;
 }
 
-export const FurnitureMesh3D: React.FC<FurnitureMesh3DProps> = ({
+const FurnitureBadge3D: React.FC<{
+  item: FurnitureItem;
+  report?: FurnitureCollisionReport;
+  hasCollision: boolean;
+}> = ({ item, report, hasCollision }) => {
+  const { t } = useTranslation();
+  return (
+    <div
+      style={{
+        background: hasCollision
+          ? 'rgba(127, 29, 29, 0.94)'
+          : 'rgba(15, 23, 42, 0.92)',
+        border: `1px solid ${hasCollision ? '#ef4444' : '#38bdf8'}`,
+        color: '#f8fafc',
+        padding: '6px 10px',
+        borderRadius: '6px',
+        fontSize: '11px',
+        whiteSpace: 'nowrap',
+        boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
+      }}
+    >
+      <div style={{ fontWeight: 700 }}>{item.name}</div>
+      <div style={{ color: '#cbd5e1', fontSize: '10px' }}>
+        {item.widthCm} × {item.heightCm} × {item.depthCm} cm{' '}
+        {t('inspector.catalogDimensions')}
+      </div>
+      {report &&
+        report.clearancesCm.leftCm !== null &&
+        report.clearancesCm.rightCm !== null && (
+          <div style={{ color: '#93c5fd', fontSize: '10px' }}>
+            {t('collisionMessages.wallClearanceShort', {
+              left: report.clearancesCm.leftCm,
+              right: report.clearancesCm.rightCm,
+            })}
+          </div>
+        )}
+      {hasCollision && report?.issues[0] && (
+        <div
+          style={{
+            color: '#fecaca',
+            fontWeight: 600,
+            marginTop: '2px',
+            fontSize: '10px',
+          }}
+        >
+          ⚠ {formatCollisionIssueMessage(report.issues[0], t)}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const FurnitureMesh3DInner: React.FC<FurnitureMesh3DProps> = ({
   item,
   report,
   isSelected,
@@ -95,47 +149,15 @@ export const FurnitureMesh3D: React.FC<FurnitureMesh3DProps> = ({
           center
           style={{ pointerEvents: 'none' }}
         >
-          <div
-            style={{
-              background: hasCollision
-                ? 'rgba(127, 29, 29, 0.94)'
-                : 'rgba(15, 23, 42, 0.92)',
-              border: `1px solid ${hasCollision ? '#ef4444' : '#38bdf8'}`,
-              color: '#f8fafc',
-              padding: '6px 10px',
-              borderRadius: '6px',
-              fontSize: '11px',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
-            }}
-          >
-            <div style={{ fontWeight: 700 }}>{item.name}</div>
-            <div style={{ color: '#cbd5e1', fontSize: '10px' }}>
-              {item.widthCm} × {item.heightCm} × {item.depthCm} cm (B×H×T)
-            </div>
-            {report &&
-              report.clearancesCm.leftCm !== null &&
-              report.clearancesCm.rightCm !== null && (
-                <div style={{ color: '#93c5fd', fontSize: '10px' }}>
-                  Wandabstand L: {report.clearancesCm.leftCm} cm | R:{' '}
-                  {report.clearancesCm.rightCm} cm
-                </div>
-              )}
-            {hasCollision && report?.issues[0] && (
-              <div
-                style={{
-                  color: '#fecaca',
-                  fontWeight: 600,
-                  marginTop: '2px',
-                  fontSize: '10px',
-                }}
-              >
-                ⚠ {report.issues[0].message}
-              </div>
-            )}
-          </div>
+          <FurnitureBadge3D
+            item={item}
+            report={report}
+            hasCollision={hasCollision}
+          />
         </Html>
       )}
     </group>
   );
 };
+
+export const FurnitureMesh3D = React.memo(FurnitureMesh3DInner);

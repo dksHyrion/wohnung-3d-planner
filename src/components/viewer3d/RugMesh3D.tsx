@@ -3,8 +3,10 @@ import * as THREE from 'three';
 import { ThreeEvent } from '@react-three/fiber';
 import { RoundedBox, Edges } from '@react-three/drei';
 import { getWovenRugTexture } from '../../core/materials/proceduralTextures';
+import type { AreaRug } from '../../core/types';
 
 export interface RugMesh3DProps {
+  rug?: AreaRug;
   widthCm: number;
   depthCm: number;
   x: number;
@@ -12,13 +14,14 @@ export interface RugMesh3DProps {
   rotationYDeg?: number;
   color?: string;
   isSelected?: boolean;
-  onStartDrag?: (hitPoint: THREE.Vector3) => void;
+  onStartDrag?: (rug: AreaRug, hitPoint: THREE.Vector3) => void;
 }
 
 export const RUG_HEIGHT_CM = 0.8;
 export const RUG_ELEVATION_Y_CM = 0.2;
 
-export const RugMesh3D: React.FC<RugMesh3DProps> = ({
+const RugMesh3DInner: React.FC<RugMesh3DProps> = ({
+  rug,
   widthCm,
   depthCm,
   x,
@@ -60,10 +63,10 @@ export const RugMesh3D: React.FC<RugMesh3DProps> = ({
       position={[x, centerY, z]}
       rotation={[0, rotYRad, 0]}
       onPointerDown={
-        onStartDrag
+        onStartDrag && rug
           ? (e: ThreeEvent<PointerEvent>) => {
               e.stopPropagation();
-              onStartDrag(e.point);
+              onStartDrag(rug, e.point);
             }
           : undefined
       }
@@ -86,3 +89,5 @@ export const RugMesh3D: React.FC<RugMesh3DProps> = ({
     </group>
   );
 };
+
+export const RugMesh3D = React.memo(RugMesh3DInner);

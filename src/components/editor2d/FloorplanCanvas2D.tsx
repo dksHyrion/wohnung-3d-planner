@@ -14,7 +14,9 @@ import {
   clientDeltaToWorldDelta,
   clientPointToSvgWorldCm,
   computeWallEndpointFromLength,
+  createCanvas2DViewportGestureController,
   zoomViewBoxAtPoint,
+  type ViewportGestureMode,
 } from '../../core/canvas2dMath';
 import { Corner, Wall } from '../../core/types';
 import { selectFurnitureIdsInMarquee } from '../../core/groupTransformMath';
@@ -94,6 +96,9 @@ export const FloorplanCanvas2D: React.FC = () => {
   }, [activeTool, cancelCalibration]);
 
   const [dragState, setDragState] = useState<CanvasDragState>(null);
+  const [viewportGestureMode, setViewportGestureMode] =
+    useState<ViewportGestureMode | null>(null);
+  const viewportGesture = useRef(createCanvas2DViewportGestureController()).current;
   const dragStateRef = useRef<CanvasDragState>(dragState);
   dragStateRef.current = dragState;
   const wallLengthInputRef = useRef(wallLengthInput);
@@ -251,6 +256,30 @@ export const FloorplanCanvas2D: React.FC = () => {
     setViewBox(computeFitViewBox(levelCorners.length > 0 ? levelCorners : corners));
   };
 
+  const handleSvgPointerDownCapture = (e: React.PointerEvent<SVGSVGElement>) => {
+    const res = viewportGesture.onPointerDownCapture(e, () => viewBoxRef.current);
+    if (!res.handled) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (res.cancelActiveDrag && dragStateRef.current) {
+      dragFrame.cancel();
+      clearAlignmentGuides();
+      groupDragCommittedDeltaRef.current = { x: 0, z: 0 };
+      setDragState(null);
+    }
+
+    setViewportGestureMode(res.mode);
+    if (typeof e.currentTarget.setPointerCapture === 'function') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore in environments without pointer capture
+      }
+    }
+  };
+
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (activeTool === 'calibrate-scale') {
       if (!calibrationPoints.p1 || !calibrationPoints.p2) {
@@ -364,8 +393,56 @@ export const FloorplanCanvas2D: React.FC = () => {
   useEffect(() => {
     return () => {
       dragFrame.cancel();
+      viewportGesture.reset();
     };
-  }, [dragFrame]);
+  }, [dragFrame, viewportGesture]);
+
+  useEffect(() => {
+    const handleGlobalGestureEnd = (e: PointerEvent) => {
+      const res = viewportGesture.onPointerEnd(e);
+      if (res.handled) {
+        dragFrame.flush();
+        setViewportGestureMode(viewportGesture.getMode());
+      }
+    };
+    const handleGlobalPointerMove = (e: PointerEvent) => {
+      if (viewportGesture.getMode() === 'middle-pan' && (e.buttons & 4) === 0) {
+        const res = viewportGesture.onPointerMove(e, {
+          left: 0,
+          top: 0,
+          width: 1,
+          height: 1,
+        });
+        if (res.endedMode) {
+          dragFrame.flush();
+          setViewportGestureMode(viewportGesture.getMode());
+        }
+      }
+    };
+    const handleWindowBlur = () => {
+      const blurRes = viewportGesture.onWindowBlur();
+      if (blurRes.hadActiveGesture || blurRes.hadTouches) {
+        dragFrame.flush();
+        setViewportGestureMode(null);
+      }
+      if (dragStateRef.current && dragStateRef.current.type !== 'draw-wall') {
+        dragFrame.flush();
+        clearAlignmentGuides();
+        groupDragCommittedDeltaRef.current = { x: 0, z: 0 };
+        setDragState(null);
+      }
+    };
+    window.addEventListener('pointerup', handleGlobalGestureEnd);
+    window.addEventListener('pointercancel', handleGlobalGestureEnd);
+    window.addEventListener('pointermove', handleGlobalPointerMove);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalGestureEnd);
+      window.removeEventListener('pointercancel', handleGlobalGestureEnd);
+      window.removeEventListener('pointermove', handleGlobalPointerMove);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [dragFrame, viewportGesture, clearAlignmentGuides]);
 
   useEffect(() => {
     if (!dragState || dragState.type === 'draw-wall') return;
@@ -384,6 +461,25 @@ export const FloorplanCanvas2D: React.FC = () => {
   }, [dragState, dragFrame, clearAlignmentGuides]);
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (viewportGesture.isActive() || e.pointerType === 'touch') {
+      const svg = svgRef.current;
+      if (svg) {
+        const res = viewportGesture.onPointerMove(e, svg.getBoundingClientRect());
+        if (res.endedMode) {
+          dragFrame.flush();
+          setViewportGestureMode(viewportGesture.getMode());
+        }
+        if (res.handled) {
+          e.stopPropagation();
+          if (res.nextViewBox) {
+            const nextVB = res.nextViewBox;
+            dragFrame.schedule(() => setViewBox(nextVB));
+          }
+          return;
+        }
+      }
+    }
+
     if (activeTool === 'calibrate-scale' && calibrationPoints.p1 && !calibrationPoints.p2) {
       setCalibrationHoverPt(clientToWorldCm(e.clientX, e.clientY));
     }
@@ -552,7 +648,14 @@ export const FloorplanCanvas2D: React.FC = () => {
     }
   };
 
-  const handleSvgPointerUp = () => {
+  const handleSvgPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const gestureEnd = viewportGesture.onPointerEnd(e);
+    if (gestureEnd.handled) {
+      dragFrame.flush();
+      setViewportGestureMode(viewportGesture.getMode());
+      return;
+    }
+
     dragFrame.flush();
     if (dragState?.type === 'draw-wall') {
       const dist = Math.hypot(
@@ -605,7 +708,15 @@ export const FloorplanCanvas2D: React.FC = () => {
     setDragState(null);
   };
 
-  const handleSvgPointerCancel = () => {
+  const handleSvgPointerCancel = (e?: React.PointerEvent<SVGSVGElement>) => {
+    if (e) {
+      const gestureEnd = viewportGesture.onPointerEnd(e);
+      if (gestureEnd.handled) {
+        dragFrame.flush();
+        setViewportGestureMode(viewportGesture.getMode());
+        return;
+      }
+    }
     dragFrame.flush();
     clearAlignmentGuides();
     setDragState(null);
@@ -763,8 +874,11 @@ export const FloorplanCanvas2D: React.FC = () => {
         style={{
           width: '100%',
           height: '100%',
+          touchAction: 'none',
           cursor:
-            activeTool === 'calibrate-scale'
+            viewportGestureMode === 'middle-pan'
+              ? 'grabbing'
+              : activeTool === 'calibrate-scale'
               ? 'crosshair'
               : activeTool === 'draw-wall' || activeTool === 'measure'
               ? 'crosshair'
@@ -772,6 +886,12 @@ export const FloorplanCanvas2D: React.FC = () => {
               ? 'grabbing'
               : 'grab',
         }}
+        onMouseDownCapture={(e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+          }
+        }}
+        onPointerDownCapture={handleSvgPointerDownCapture}
         onPointerDown={handleSvgPointerDown}
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUp}

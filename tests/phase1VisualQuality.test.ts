@@ -23,6 +23,11 @@ vi.mock('@react-three/drei', async () => {
   };
 });
 
+vi.mock('../src/components/viewer3d/BakedContactShadows', () => ({
+  BakedContactShadows: (props: Record<string, unknown>) =>
+    React.createElement('contactShadows', props),
+}));
+
 vi.mock('@react-three/postprocessing', () => ({
   EffectComposer: ({ children, multisampling, enableNormalPass }: any) =>
     React.createElement('effect-composer', { 'data-multisampling': multisampling, 'data-normal-pass': enableNormalPass }, children),

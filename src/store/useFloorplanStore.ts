@@ -23,6 +23,7 @@ import {
   scopeFloorplanToLevel,
 } from '../core/levels';
 import { evaluateFloorplanCollisions } from '../core/collisionEngine';
+import { stabilizeCollisionReports } from '../core/stabilizeCollisionReports';
 import { PRESET_FLOORPLANS } from '../core/presets';
 import { nextFloorplanStoreGeneration, rememberPristinePlan } from './autosave';
 import { createGeometryActions } from './geometry';
@@ -187,16 +188,19 @@ const floorplanStoreApi = createStore<FloorplanState>()((set, get) => {
       openings !== state.openings ||
       roofSlopes !== state.roofSlopes ||
       fixtures !== state.fixtures
-        ? evaluateFloorplanCollisions({
-            levels,
-            stairs,
-            corners,
-            walls,
-            openings,
-            furniture,
-            roofSlopes,
-            fixtures,
-          })
+        ? stabilizeCollisionReports(
+            state.collisionReports,
+            evaluateFloorplanCollisions({
+              levels,
+              stairs,
+              corners,
+              walls,
+              openings,
+              furniture,
+              roofSlopes,
+              fixtures,
+            })
+          )
         : state.collisionReports;
     const showPassageHeatmap = patch.showPassageHeatmap ?? state.showPassageHeatmap;
     const scorecardChanged =

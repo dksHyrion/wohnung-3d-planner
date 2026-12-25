@@ -24,6 +24,11 @@ vi.mock('@react-three/drei', async () => {
   };
 });
 
+vi.mock('../src/components/viewer3d/BakedContactShadows', () => ({
+  BakedContactShadows: (props: Record<string, unknown>) =>
+    React.createElement('contactShadows', props),
+}));
+
 describe('StudioStage3D and Architectural Wall Caps (Phase 1)', () => {
   it('exports StudioStage3D component with expected props', async () => {
     const studioMod = await import('../src/components/viewer3d/StudioStage3D');

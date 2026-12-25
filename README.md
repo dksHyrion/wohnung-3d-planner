@@ -69,15 +69,17 @@ npm run build    # Production-Build in dist/ (TypeScript + Vite)
   * 2D-Geisterlinie (`showGhostBelow2D`) zum Durchpausen des darunterliegenden Geschosses und flexible 3D-Ansichtsmodi (*Alle gestapelt*, *Nur aktives*, *Aktiv + Geist darunter*).
   * Parametrische Treppen (`straight`, `l-shaped`, `u-shaped`) mit Live-**DIN-18065-Schrittmaßprüfung** (`2s + a`), Geländerpfosten, DIN-2D-Lauflinie und automatischen **Decken-Ausschnitten (`THREE.Shape.holes`)** durch obere Geschossdecken.
 
-* **📐 Präziser 2D-Grundriss-Editor & Multi-Selektion:**
-  * cm-genaues Arbeiten mit Fangrastern (1, 5, 10, 25 cm), 90°-Orthogonal-Winkelfang, numerischer Längen-Eingabe und Polyline-Zeichnen.
+* **📐 Präziser 2D-Grundriss-Editor, Tastatur-Bedienung & Multi-Selektion:**
+  * cm-genaues Arbeiten mit Fangrastern (1, 5, 10, 25 cm), 90°-Orthogonal-Winkelfang, numerischer Längen-Eingabe, Polyline-Zeichnen sowie 2D-Navigation per Mausrad, Mittelklick-Pan und Zwei-Finger-Touch-Pinch/Pan.
   * Dynamische Wand-/Eckpunkt-Topologie, seitengetrennte Wandbeläge (`posFinish` / `negFinish`: Putz, Akzentfarbe, Holzlamellen, Fliesen, Mikrozement, Marmor) und automatische Netto-Raumstempel (**Lichte Innenfläche** in m²).
   * 5 architektonische Wandöffnungen: Türen (mit 90°-Schwenkbogen), Fenster (inkl. 3D-Fensterrahmen & Griff), Schiebetüren, Durchgänge und Balkontüren.
   * Dachschrägen (`RoofSlope`) mit 1 m / 2 m Konturlinien und automatischer **Dachschrägen-Flächenanrechnung (100 % / 50 % / 0 %)** sowie Haustechnik-Elemente (Heizkörper, Steckdosen, Schalter, Daten-/Wasseranschlüsse, Schächte).
-  * Multi-Selektion per `Shift+Klick` und 2D-Marquee-Auswahlrahmen plus interaktive **3D-Transform-Gizmos** (Rotations-Ring & vertikaler Höhen-Handle).
+  * Multi-Selektion per `Shift+Klick` und 2D-Marquee-Auswahlrahmen, interaktive **3D-Transform-Gizmos** (Rotations-Ring & vertikaler Höhen-Handle) sowie Tastaturkürzel zum Verschieben (Pfeiltasten `1 cm`, mit `Shift` `10 cm`), Drehen (`R` `90°`, `Shift+R` `15°`) und **Duplizieren** (`Ctrl/Cmd+D` für Einzelmöbel und Gruppen).
+  * **Stabile Zahlenfelder (`NumberField`):** Eingaben lassen sich frei leeren und mit Komma oder Punkt bearbeiten; übernommen wird erst bei `Enter`, Fokuswechsel, Stepper-Klick oder Objektwechsel (`Escape` setzt zurück) bei fester Objektzuordnung.
 
 * **🛋️ Möbel-Inventar, Custom-`.glb`-Upload & A/B-Varianten:**
   * Über 30 detailgetreue parametrische 3D-Architekturmodelle (inkl. BoConcept Osaka mit klappbarer Schlafsofa-Pose, Inwerk Masterlift, Vitsœ 606, Küchen & Bad-Objekte).
+  * **Duplizieren** von Einzelmöbeln und Auswahlgruppen (`Ctrl/Cmd+D` oder Inspektor-Button) sowie automatische freie Neuplatzierung im gewählten oder größten Raum unter Berücksichtigung von Treppen, Haustechnik und Dachschrägen (bei Bedarf auch um `90°` gedreht).
   * Eigener **Custom-`.glb`-Möbelimport** mit automatischer m→cm-Skalierung und Offline-IndexedDB-Speicherung (`customModelStore`).
   * Surface Stacking (`attachedToId`), interaktiver Teppich-Editor (`AreaRug`) sowie **A/B-Stellproben-Varianten** mit 2D/3D-Ghost-Diff-Vergleich.
 
@@ -87,17 +89,18 @@ npm run build    # Production-Build in dist/ (TypeScript + Vite)
   * Magnetisches Kante-an-Kante-Snapping und Smart Alignment Guides in 2D und 3D.
 
 * **🎨 Cinematische Archviz-Beleuchtung & WASD-Begehung (100 % Offline):**
-  * Stufenlose Tageszeit-Engine (6:00 bis 22:00 Uhr), autarkes Lightformer-IBL (keine externen CDN-Downloads), N8AO Ambient Occlusion, Selective Bloom, AgX-Tonemapping und `⚡ Performance`-Modus.
+  * Stufenlose Tageszeit-Engine (6:00 bis 22:00 Uhr), autarkes Lightformer-IBL (keine externen CDN-Downloads), gedrosselte Bodenschatten (inkl. Teppichen, Treppen, Haustechnik und Dachschrägen), N8AO Ambient Occlusion, Selective Bloom, AgX-Tonemapping und `⚡ Performance`-Modus.
   * Interaktive **WASD-/Pfeiltasten-Ego-Begehung** auf einstellbarer Augenhöhe (170 cm / 115 cm) inkl. Türdurchgang und Wandgleiten.
 
 * **📏 CAD-Import, Maßband & Multi-Format-Export (SVG, DXF, BOM, GLB, USDZ):**
-  * **Strukturierter CAD-/Scan-Import:** ASCII-DXF (`LINE`/`LWPOLYLINE`/`POLYLINE`), Vektor-SVG (`M/L/H/V/Z`) und Apple RoomPlan `CapturedRoom`-JSON mit automatischer Topologie-Verschmelzung.
+  * **Strukturierter CAD-/Scan-Import:** ASCII-DXF (`LINE`/`LWPOLYLINE`/`POLYLINE`), Vektor-SVG (eigene Exporte und fremde Dateien inkl. `M/L/H/V/Z`, `transform`, schlanker `<rect>`-Wände und dateigebundener Maßstabserkennung) sowie Apple RoomPlan `CapturedRoom`-JSON mit automatischer Topologie-Verschmelzung.
   * Grundriss-Unterleger (PNG, JPG, WebP, SVG) mit 2-Punkt-Referenzkalibrierung und IndexedDB-Speicherung sowie freies 2D-Maßband.
   * **Exporte:** Maßstabsgetreues **1:50 / 1:100 / 1:200 SVG** (inkl. Etagentitel & Treppen), **AutoCAD R12 DXF** (Layer `WALLS`, `OPENINGS`, `STAIRS`, `MEP`, `FURNITURE`, `DIMENSIONS`), **CSV/Markdown-Stück- & Flächenbilanz** pro Geschoss sowie **`.glb` & `.usdz` (AR)** im korrekten Meter-Maßstab (`1 cm -> 0.01 m`).
 
 * **🛡️ Session-Sicherheit, Barrierefreiheit, URL-Sharing & Privatsphäre:**
-  * 30-Schritt-Undo/Redo (`Ctrl+Z` / `Ctrl+Y`), Bestätigungsdialoge vor dem Zurücksetzen oder Löschen von Etagen, LocalStorage-Autosave, komprimiertes **URL-Hash-Sharing** (`#plan=gz:...`) und portabler JSON-Import/-Export.
-  * Schneller Start durch **Lazy-Loading** der 3D-Ansicht und Exporter sowie kompakte TopBar-Menüs und volle Tastatur-Bedienbarkeit (Skip-Link, Fokus-Ringe, Modal-Focus-Trap).
+  * 30-Schritt-Undo/Redo (`Ctrl+Z` / `Ctrl+Y`), Bestätigungsdialoge vor dem Zurücksetzen, Preset-Wechsel mit eigenem Plan oder Löschen von Etagen, LocalStorage-Autosave, komprimiertes **URL-Hash-Sharing** (`#plan=gz:...`) und portabler JSON-Import/-Export.
+  * **Schutz des eigenen Plans bei geteilten Links:** Wird ein `#plan=...`-Link geöffnet, während bereits ein eigener Plan gespeichert ist, pausiert das Autosave automatisch, eine Nachfrage beim Verlassen schützt ungesicherte Änderungen, und das Banner erlaubt das Übernehmen des geteilten Plans (mit geschütztem Backup des eigenen Plans) oder die sofortige Rückkehr; der gesicherte frühere Plan lässt sich danach jederzeit über das Plan-Menü wiederherstellen.
+  * Schneller Start durch **Lazy-Loading** der 3D-Ansicht, Post-Processing-Effekte und Exporter sowie kompakte TopBar-Menüs und volle Tastatur-Bedienbarkeit (Skip-Link, Fokus-Ringe, Modal-Focus-Trap, `?`-Tastaturhilfe).
   * 100 % lokal und privat: Keine Serverübertragung, private Pläne im git-ignorierten Ordner `privat/`.
 
 ---
@@ -107,11 +110,11 @@ npm run build    # Production-Build in dist/ (TypeScript + Vite)
 | Bereich | Eingesetzte Frameworks & Tools |
 | :--- | :--- |
 | **3D & Rendering** | **Three.js (r170)**, **React Three Fiber (`@react-three/fiber`)**, **`@react-three/drei`** |
-| **Post-Processing** | **`@react-three/postprocessing`** (N8AO, Selective Bloom, AgX Tonemapping, SMAA) |
+| **Post-Processing** | **`@react-three/postprocessing`** (N8AO, Selective Bloom, AgX Tonemapping, Vignette) |
 | **Geometrie & Mathe** | **`THREE.OBB`** + SAT + 2D-EDT + WebWorker (`ergonomicsWorker`) |
 | **Frontend & UI** | **React 18**, **TypeScript 5**, **Zustand 5** (Domain-Slices), **Lucide React**, **DE/EN i18n** |
 | **2D-Engine & Exporte** | Natives React + SVG, `GLTFExporter` / `USDZExporter`, AutoCAD R12 DXF, RFC-4180 CSV/BOM |
-| **Build & Testing** | **Vite 5** (Code-Splitting / Lazy-Loading), **Vitest 2** (84 Suites / 723 Tests), **Playwright** (E2E) |
+| **Build & Testing** | **Vite 5** (Code-Splitting / Lazy-Loading), **Vitest 2**, **Playwright** (E2E) |
 | **Wissensbasis** | **Karpathy LLM-Wiki Pattern** (`SCHEMA.md`, `raw/`, `wiki/index.md`, `wiki/log.md`) |
 
 ---
@@ -126,7 +129,7 @@ wohnung-3d-planner/
 │   ├── hooks/        # Gemeinsame React-Hooks (Etagen-Filter, Slider-/Color-Undo, Modal-Focus-Trap)
 │   ├── i18n/         # Vollständig typisierte DE/EN-Übersetzungen (100 % Key-Parität)
 │   └── components/   # 2D-SVG-Canvas, 3D-R3F-Szene, Treppen/Decken, Beleuchtung & Inspektoren
-├── tests/            # 84 Vitest-Testdateien / 723 Tests (Geometrie, Mehrgeschossigkeit, Treppen, Kollision, Ergonomie, Exporte)
+├── tests/            # Vitest-Testsuite (Geometrie, Mehrgeschossigkeit, Treppen, Kollision, Ergonomie, Exporte)
 ├── e2e/              # Playwright End-to-End Browser-Tests
 ├── wiki/             # Vernetzte LLM-Wissensbasis (Konzepte, Architektur, Audit-Log)
 ├── raw/              # Referenz-Quellen und GitHub-Benchmark-Dokumentation

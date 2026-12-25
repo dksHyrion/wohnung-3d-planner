@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { useTranslation } from '../../i18n/useTranslation';
+import { formatCollisionIssueMessage } from '../../i18n/collisionMessages';
 import {
   computeFurnitureClearanceCm,
   computeFurnitureToWallDistanceCm,
@@ -88,7 +89,7 @@ export const FurnitureClearanceSection: React.FC<
         {hasCollision &&
           report?.issues.map((issue, idx) => (
             <div key={idx} style={{ fontSize: '0.75rem' }}>
-              • {issue.message}
+              • {formatCollisionIssueMessage(issue, t)}
             </div>
           ))}
       </div>
