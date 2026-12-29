@@ -35,7 +35,11 @@ import {
 } from '../../core/presets';
 import { FurnitureItem } from '../../core/types';
 import { applyRoomLabels, computeFloorPolygons } from '../../core/wallMath';
-import { findFreePlacement } from '../../core/freePlacement';
+import {
+  computeCornersFallback,
+  findFreePlacement,
+  selectTargetRoom,
+} from '../../core/freePlacement';
 import { useTranslation } from '../../i18n/useTranslation';
 import { NumberField } from '../common/NumberField';
 
@@ -186,61 +190,32 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   const activeRoomId = selectedRoom?.id ?? selectedRoomId;
 
   const getRoomCenter = () => {
-    if (computedRooms.length > 0) {
-      const preferred = activeRoomId
-        ? computedRooms.find((r) => r.id === activeRoomId)
-        : undefined;
-      const target =
-        preferred ??
-        computedRooms.reduce((best, r) =>
-          (r.netAreaSqM ?? r.areaSqM) > (best.netAreaSqM ?? best.areaSqM) ? r : best
-        );
-      return {
-        x: Math.round(target.centroid.x),
-        z: Math.round(target.centroid.z),
-      };
-    }
-    if (levelCorners.length === 0) return { x: 200, z: 200 };
-    const sumX = levelCorners.reduce((acc, c) => acc + c.x, 0);
-    const sumZ = levelCorners.reduce((acc, c) => acc + c.z, 0);
-    return {
-      x: Math.round(sumX / levelCorners.length),
-      z: Math.round(sumZ / levelCorners.length),
-    };
+    const room = selectTargetRoom(computedRooms, activeRoomId);
+    if (!room) return computeCornersFallback(levelCorners);
+    return { x: Math.round(room.centroid.x), z: Math.round(room.centroid.z) };
   };
 
-  const catalogPlacementCtxRef = useRef({
+  const placementContext = {
     levels,
     activeLevelId,
     corners: levelCorners,
     walls: levelWalls,
     openings: levelOpenings,
     furniture: levelFurniture,
+    rugs: levelRugs,
     stairs,
     fixtures: levelFixtures,
     roofSlopes: levelRoofSlopes,
     rooms: computedRooms,
     selectedRoomId: activeRoomId,
-    language,
-  });
-  catalogPlacementCtxRef.current = {
-    levels,
-    activeLevelId,
-    corners: levelCorners,
-    walls: levelWalls,
-    openings: levelOpenings,
-    furniture: levelFurniture,
-    stairs,
-    fixtures: levelFixtures,
-    roofSlopes: levelRoofSlopes,
-    rooms: computedRooms,
-    selectedRoomId: activeRoomId,
-    language,
   };
+  // Read through a ref so that handleAddCatalogItem stays stable for the memoized catalog.
+  const catalogAddRef = useRef({ placementContext, language });
+  catalogAddRef.current = { placementContext, language };
 
   const handleAddCatalogItem = useCallback(
     (template: (typeof FURNITURE_CATALOG)[number]) => {
-      const ctx = catalogPlacementCtxRef.current;
+      const latest = catalogAddRef.current;
       const pos = findFreePlacement(
         {
           kind: 'furniture',
@@ -254,23 +229,11 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           pose: template.pose,
           clearanceZoneCm: template.clearanceZoneCm,
         },
-        {
-          levels: ctx.levels,
-          activeLevelId: ctx.activeLevelId,
-          corners: ctx.corners,
-          walls: ctx.walls,
-          openings: ctx.openings,
-          furniture: ctx.furniture,
-          stairs: ctx.stairs,
-          fixtures: ctx.fixtures,
-          roofSlopes: ctx.roofSlopes,
-          rooms: ctx.rooms,
-          selectedRoomId: ctx.selectedRoomId,
-        }
+        latest.placementContext
       );
       addFurniture({
         ...template,
-        name: getCatalogItemName(template, ctx.language),
+        name: getCatalogItemName(template, latest.language),
         x: pos.x,
         z: pos.z,
         rotationYDeg: pos.rotationYDeg,
@@ -296,19 +259,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
         elevationCm: 0,
         rotationYDeg: 0,
       },
-      {
-        levels,
-        activeLevelId,
-        corners: levelCorners,
-        walls: levelWalls,
-        openings: levelOpenings,
-        furniture: levelFurniture,
-        stairs,
-        fixtures: levelFixtures,
-        roofSlopes: levelRoofSlopes,
-        rooms: computedRooms,
-        selectedRoomId: activeRoomId,
-      }
+      placementContext
     );
     addFurniture({
       name: item.name,
@@ -671,15 +622,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   depthCm: 160,
                   rotationYDeg: 0,
                 },
-                {
-                  corners: levelCorners,
-                  walls: levelWalls,
-                  openings: levelOpenings,
-                  furniture: levelFurniture,
-                  rugs: levelRugs,
-                  rooms: computedRooms,
-                  selectedRoomId: activeRoomId,
-                }
+                placementContext
               );
               addRug({
                 name: `${t('inspector.rug.defaultName')} ${levelRugs.length + 1}`,

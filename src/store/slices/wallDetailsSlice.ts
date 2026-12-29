@@ -6,6 +6,7 @@ import type {
 } from '../../core/types';
 import {
   applyRoomLabels,
+  clampOffsetToWall,
   computeFloorPolygons,
   getWallGeometry,
   pointInPolygon,
@@ -305,9 +306,11 @@ export function createWallDetailsSlice(deps: StoreDeps): WallDetailsActions {
       const wallLen = wall && start && end ? getWallGeometry(start, end).lengthCm : 1000;
 
       const nextWidth = Math.max(4, Math.min(wallLen, patch.widthCm ?? existing.widthCm));
-      const halfW = nextWidth / 2;
-      const rawOffset = patch.offsetFromStartCm ?? existing.offsetFromStartCm;
-      const nextOffset = Math.max(halfW, Math.min(wallLen - halfW, rawOffset));
+      const nextOffset = clampOffsetToWall(
+        patch.offsetFromStartCm ?? existing.offsetFromStartCm,
+        nextWidth / 2,
+        wallLen
+      );
 
       const fixtures = state.fixtures.map((fx) => {
         if (fx.id !== fixtureId) return fx;

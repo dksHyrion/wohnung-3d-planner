@@ -1,3 +1,4 @@
+import { normalizeDeg360 } from '../../core/geometry2d';
 import type { Staircase } from '../../core/types';
 import type { StoreDeps } from '../deps';
 import type { FloorplanState } from '../state';
@@ -96,7 +97,7 @@ export function createStairSlice(deps: StoreDeps): StairActions {
               : s.treadDepthCm,
           rotationYDeg:
             patch.rotationYDeg !== undefined && Number.isFinite(patch.rotationYDeg)
-              ? Number(((((patch.rotationYDeg % 360) + 360) % 360)).toFixed(1))
+              ? Number(normalizeDeg360(patch.rotationYDeg).toFixed(1))
               : s.rotationYDeg,
         };
 

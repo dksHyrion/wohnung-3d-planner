@@ -34,7 +34,12 @@ import {
   WallFixture,
   WallOpening,
 } from '../../core/types';
-import { getEntityLevelId } from '../../core/levels';
+import {
+  createDefaultLevel,
+  getEntityLevelId,
+  resolveLevelElevationCm,
+} from '../../core/levels';
+import { boundsOfPointsXZ, normalizeDeg360 } from '../../core/geometry2d';
 import { computeLevelSlabs } from '../../core/slabMath';
 import { createFrameThrottle } from '../../core/frameThrottle';
 import { applyRoomLabels, computeFloorPolygons } from '../../core/wallMath';
@@ -111,6 +116,25 @@ const EMPTY_FIXTURES: WallFixture[] = [];
 const EMPTY_FURNITURE: FurnitureItem[] = [];
 const EMPTY_RUGS: AreaRug[] = [];
 const EMPTY_STAIRS: Staircase[] = [];
+
+// StudioStage3D itself stays a plain function component; only this scene needs it memoized.
+const MemoStudioStage3D = React.memo(StudioStage3D);
+
+function groupByLevel<T extends { levelId?: string }>(items: T[]): Map<string, T[]>;
+function groupByLevel<T>(items: T[], levelIdOf: (item: T) => string): Map<string, T[]>;
+function groupByLevel<T extends { levelId?: string }>(
+  items: T[],
+  levelIdOf: (item: T) => string = getEntityLevelId
+): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const levelId = levelIdOf(item);
+    const list = map.get(levelId);
+    if (list) list.push(item);
+    else map.set(levelId, [item]);
+  }
+  return map;
+}
 
 function isMouseMoveWithoutButton(e: {
   pointerType?: string;
@@ -206,7 +230,7 @@ export const Scene3D: React.FC = () => {
   }, []);
 
   const activeLevel = useMemo(
-    () => levels.find((l) => l.id === activeLevelId) ?? levels[0] ?? { id: 'level-0', name: 'EG', index: 0, elevationCm: 0, ceilingHeightCm: 250, slabThicknessCm: 22 },
+    () => levels.find((l) => l.id === activeLevelId) ?? levels[0] ?? createDefaultLevel(),
     [levels, activeLevelId]
   );
 
@@ -226,57 +250,29 @@ export const Scene3D: React.FC = () => {
     return [...levels].sort((a, b) => a.index - b.index);
   }, [levels, activeLevel, levelViewMode]);
 
-  const entitiesByLevel = useMemo(() => {
-    const groupBy = <T extends { levelId?: string }>(items: T[]) => {
-      const map = new Map<string, T[]>();
-      for (const item of items) {
-        const lid = getEntityLevelId(item);
-        const list = map.get(lid);
-        if (list) list.push(item);
-        else map.set(lid, [item]);
-      }
-      return map;
-    };
-    const stairsFrom = new Map<string, Staircase[]>();
-    const stairsTo = new Map<string, Staircase[]>();
-    for (const st of stairs) {
-      const fromList = stairsFrom.get(st.fromLevelId);
-      if (fromList) fromList.push(st);
-      else stairsFrom.set(st.fromLevelId, [st]);
-      const toList = stairsTo.get(st.toLevelId);
-      if (toList) toList.push(st);
-      else stairsTo.set(st.toLevelId, [st]);
-    }
-    return {
-      corners: groupBy(corners),
-      walls: groupBy(walls),
-      roomLabels: groupBy(roomLabels),
-      openings: groupBy(openings),
-      roofSlopes: groupBy(roofSlopes),
-      fixtures: groupBy(fixtures),
-      furniture: groupBy(furniture),
-      rugs: groupBy(rugs),
-      stairsFrom,
-      stairsTo,
-    };
-  }, [corners, walls, roomLabels, openings, roofSlopes, fixtures, furniture, rugs, stairs]);
+  // One memo per list: moving furniture must not hand new wall, corner or opening arrays to the
+  // memoized level and wall components.
+  const cornersByLevel = useMemo(() => groupByLevel(corners), [corners]);
+  const wallsByLevel = useMemo(() => groupByLevel(walls), [walls]);
+  const roomLabelsByLevel = useMemo(() => groupByLevel(roomLabels), [roomLabels]);
+  const openingsByLevel = useMemo(() => groupByLevel(openings), [openings]);
+  const roofSlopesByLevel = useMemo(() => groupByLevel(roofSlopes), [roofSlopes]);
+  const fixturesByLevel = useMemo(() => groupByLevel(fixtures), [fixtures]);
+  const furnitureByLevel = useMemo(() => groupByLevel(furniture), [furniture]);
+  const rugsByLevel = useMemo(() => groupByLevel(rugs), [rugs]);
+  const stairsByFromLevel = useMemo(
+    () => groupByLevel(stairs, (st) => st.fromLevelId),
+    [stairs]
+  );
+  const stairsByToLevel = useMemo(
+    () => groupByLevel(stairs, (st) => st.toLevelId),
+    [stairs]
+  );
 
-  const activeCorners = useMemo(
-    () => entitiesByLevel.corners.get(activeLevel.id) ?? EMPTY_CORNERS,
-    [entitiesByLevel.corners, activeLevel.id]
-  );
-  const activeWalls = useMemo(
-    () => entitiesByLevel.walls.get(activeLevel.id) ?? EMPTY_WALLS,
-    [entitiesByLevel.walls, activeLevel.id]
-  );
-  const activeRoomLabels = useMemo(
-    () => entitiesByLevel.roomLabels.get(activeLevel.id) ?? EMPTY_ROOM_LABELS,
-    [entitiesByLevel.roomLabels, activeLevel.id]
-  );
-  const activeOpenings = useMemo(
-    () => entitiesByLevel.openings.get(activeLevel.id) ?? EMPTY_OPENINGS,
-    [entitiesByLevel.openings, activeLevel.id]
-  );
+  const activeCorners = cornersByLevel.get(activeLevel.id) ?? EMPTY_CORNERS;
+  const activeWalls = wallsByLevel.get(activeLevel.id) ?? EMPTY_WALLS;
+  const activeRoomLabels = roomLabelsByLevel.get(activeLevel.id) ?? EMPTY_ROOM_LABELS;
+  const activeOpenings = openingsByLevel.get(activeLevel.id) ?? EMPTY_OPENINGS;
   const activeRooms = useMemo(
     () => applyRoomLabels(computeFloorPolygons(activeCorners, activeWalls), activeRoomLabels),
     [activeCorners, activeWalls, activeRoomLabels]
@@ -292,23 +288,11 @@ export const Scene3D: React.FC = () => {
     if (boundCorners.length === 0) {
       return { minX: 0, maxX: 500, minZ: 0, maxZ: 400, cx: 250, cz: 200 };
     }
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (const c of boundCorners) {
-      if (c.x < minX) minX = c.x;
-      if (c.x > maxX) maxX = c.x;
-      if (c.z < minZ) minZ = c.z;
-      if (c.z > maxZ) maxZ = c.z;
-    }
+    const bounds = boundsOfPointsXZ(boundCorners);
     return {
-      minX,
-      maxX,
-      minZ,
-      maxZ,
-      cx: (minX + maxX) / 2,
-      cz: (minZ + maxZ) / 2,
+      ...bounds,
+      cx: (bounds.minX + bounds.maxX) / 2,
+      cz: (bounds.minZ + bounds.maxZ) / 2,
     };
   }, [activeCorners, corners]);
 
@@ -322,7 +306,6 @@ export const Scene3D: React.FC = () => {
         sunElevationDeg: mood.sunElevationDeg,
         sunAzimuthDeg: mood.sunAzimuthDeg,
         alignSunWithWindows: renderTheme === 'studio' && alignSunWithWindows,
-        sunDistance: 1800,
       }),
     [
       activeCorners,
@@ -421,11 +404,6 @@ export const Scene3D: React.FC = () => {
       if (!isGroup) {
         select(item.id, 'furniture');
       }
-      const itemLevelId = getEntityLevelId(item);
-      const itemLevel =
-        curLevels.find((l) => l.id === itemLevelId) ??
-        curLevels.find((l) => l.id === curActiveLevelId) ??
-        curLevels[0];
       dragHasMovedRef.current = false;
       groupDragCommittedDeltaRef.current = { x: 0, z: 0 };
       setDraggingFurniture({
@@ -433,7 +411,11 @@ export const Scene3D: React.FC = () => {
         id: item.id,
         offsetX: hitPoint.x - item.x,
         offsetZ: hitPoint.z - item.z,
-        levelElevationCm: itemLevel?.elevationCm ?? 0,
+        levelElevationCm: resolveLevelElevationCm(
+          curLevels,
+          getEntityLevelId(item),
+          curActiveLevelId
+        ),
         anchorStartX: item.x,
         anchorStartZ: item.z,
       });
@@ -466,18 +448,17 @@ export const Scene3D: React.FC = () => {
     (rug: AreaRug, hitPoint: THREE.Vector3) => {
       const state = useFloorplanStore.getState();
       state.selectEntity(rug.id, 'rug');
-      const rugLevelId = getEntityLevelId(rug);
-      const rugLevel =
-        state.levels.find((l) => l.id === rugLevelId) ??
-        state.levels.find((l) => l.id === state.activeLevelId) ??
-        state.levels[0];
       dragHasMovedRef.current = false;
       setDraggingFurniture({
         kind: 'rug',
         id: rug.id,
         offsetX: hitPoint.x - rug.x,
         offsetZ: hitPoint.z - rug.z,
-        levelElevationCm: rugLevel?.elevationCm ?? 0,
+        levelElevationCm: resolveLevelElevationCm(
+          state.levels,
+          getEntityLevelId(rug),
+          state.activeLevelId
+        ),
       });
     },
     []
@@ -487,17 +468,17 @@ export const Scene3D: React.FC = () => {
     (stair: Staircase, hitPoint: THREE.Vector3) => {
       const state = useFloorplanStore.getState();
       state.selectEntity(stair.id, 'stair');
-      const stairLevel =
-        state.levels.find((l) => l.id === stair.fromLevelId) ??
-        state.levels.find((l) => l.id === state.activeLevelId) ??
-        state.levels[0];
       dragHasMovedRef.current = false;
       setDraggingFurniture({
         kind: 'stair',
         id: stair.id,
         offsetX: hitPoint.x - stair.x,
         offsetZ: hitPoint.z - stair.z,
-        levelElevationCm: stairLevel?.elevationCm ?? 0,
+        levelElevationCm: resolveLevelElevationCm(
+          state.levels,
+          stair.fromLevelId,
+          state.activeLevelId
+        ),
       });
     },
     []
@@ -532,10 +513,10 @@ export const Scene3D: React.FC = () => {
       }
       if (draggingGizmo.singleItemId) {
         const nextRot = Number(
-          ((((draggingGizmo.startItemRotDeg + rawDelta) % 360) + 360) % 360).toFixed(1)
+          normalizeDeg360(draggingGizmo.startItemRotDeg + rawDelta).toFixed(1)
         );
         const startRotNorm = Number(
-          (((draggingGizmo.startItemRotDeg % 360) + 360) % 360).toFixed(1)
+          normalizeDeg360(draggingGizmo.startItemRotDeg).toFixed(1)
         );
         if (!gizmoHasPushedUndoRef.current && nextRot === startRotNorm) {
           return;
@@ -803,7 +784,7 @@ export const Scene3D: React.FC = () => {
         />
 
         {/* Architectural Studio Stage, Lighting & Contact Shadows */}
-        <StudioStage3D
+        <MemoStudioStage3D
           roomBounds={roomBounds}
           elevationCm={activeLevel.elevationCm}
           effectiveSun={effectiveSun}
@@ -841,16 +822,16 @@ export const Scene3D: React.FC = () => {
               key={lvl.id}
               level={lvl}
               allLevels={levels}
-              corners={entitiesByLevel.corners.get(lvl.id) ?? EMPTY_CORNERS}
-              walls={entitiesByLevel.walls.get(lvl.id) ?? EMPTY_WALLS}
-              roomLabels={entitiesByLevel.roomLabels.get(lvl.id) ?? EMPTY_ROOM_LABELS}
-              openings={entitiesByLevel.openings.get(lvl.id) ?? EMPTY_OPENINGS}
-              roofSlopes={entitiesByLevel.roofSlopes.get(lvl.id) ?? EMPTY_ROOF_SLOPES}
-              fixtures={entitiesByLevel.fixtures.get(lvl.id) ?? EMPTY_FIXTURES}
-              furniture={entitiesByLevel.furniture.get(lvl.id) ?? EMPTY_FURNITURE}
-              rugs={entitiesByLevel.rugs.get(lvl.id) ?? EMPTY_RUGS}
-              levelStairs={entitiesByLevel.stairsFrom.get(lvl.id) ?? EMPTY_STAIRS}
-              arrivingStairs={entitiesByLevel.stairsTo.get(lvl.id) ?? EMPTY_STAIRS}
+              corners={cornersByLevel.get(lvl.id) ?? EMPTY_CORNERS}
+              walls={wallsByLevel.get(lvl.id) ?? EMPTY_WALLS}
+              roomLabels={roomLabelsByLevel.get(lvl.id) ?? EMPTY_ROOM_LABELS}
+              openings={openingsByLevel.get(lvl.id) ?? EMPTY_OPENINGS}
+              roofSlopes={roofSlopesByLevel.get(lvl.id) ?? EMPTY_ROOF_SLOPES}
+              fixtures={fixturesByLevel.get(lvl.id) ?? EMPTY_FIXTURES}
+              furniture={furnitureByLevel.get(lvl.id) ?? EMPTY_FURNITURE}
+              rugs={rugsByLevel.get(lvl.id) ?? EMPTY_RUGS}
+              levelStairs={stairsByFromLevel.get(lvl.id) ?? EMPTY_STAIRS}
+              arrivingStairs={stairsByToLevel.get(lvl.id) ?? EMPTY_STAIRS}
               collisionReports={collisionReports}
               floorTextures={floorTextures}
               renderTheme={renderTheme}

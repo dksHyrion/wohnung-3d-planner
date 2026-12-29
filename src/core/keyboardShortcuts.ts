@@ -21,7 +21,6 @@ export interface KeyboardShortcutControllerOptions {
   getState: () => FloorplanState;
   now?: () => number;
   hasOpenDialog?: () => boolean;
-  hasOtherOpenDialog?: () => boolean;
 }
 
 export function isEditableElement(target: EventTarget | null): boolean {
@@ -112,9 +111,8 @@ export function createKeyboardShortcutController(
     // and remains a no-op when any other dialog is open.
     if (e.key === '?' || (e.shiftKey && e.key === '/')) {
       if (state.showKeyboardShortcuts) {
-        const otherDialogOpen = options.hasOtherOpenDialog
-          ? options.hasOtherOpenDialog()
-          : options.hasOpenDialog
+        // An injected `hasOpenDialog` cannot tell the help dialog from others.
+        const otherDialogOpen = options.hasOpenDialog
           ? false
           : defaultHasOtherOpenDialog();
         if (otherDialogOpen) {
@@ -275,13 +273,13 @@ export function createKeyboardShortcutController(
         nowMs - lastNudgeTimeMs < NUDGE_UNDO_COALESCE_MS;
 
       if (state.selectedType === 'furniture') {
-        const ids = getSelectedFurnitureIds(state);
-        if (ids.length === 0) return false;
         e.preventDefault();
         if (!isContinuation) {
           state.pushUndoSnapshot();
         }
-        state.moveSelectedFurniture(ids, dx, dz, { recordHistory: false });
+        state.moveSelectedFurniture(getSelectedFurnitureIds(state), dx, dz, {
+          recordHistory: false,
+        });
       } else if (state.selectedType === 'rug' && state.selectedId) {
         const rug = state.rugs.find((r) => r.id === state.selectedId);
         if (!rug) return false;
@@ -290,7 +288,7 @@ export function createKeyboardShortcutController(
           state.pushUndoSnapshot();
         }
         state.moveRug(rug.id, rug.x + dx, rug.z + dz, { recordHistory: false });
-      } else if (state.selectedType === 'stair' && state.selectedId) {
+      } else {
         const stair = state.stairs.find((s) => s.id === state.selectedId);
         if (!stair) return false;
         e.preventDefault();
@@ -300,8 +298,6 @@ export function createKeyboardShortcutController(
         state.moveStair(stair.id, stair.x + dx, stair.z + dz, {
           recordHistory: false,
         });
-      } else {
-        return false;
       }
 
       const afterState = getState();

@@ -16,7 +16,6 @@ import {
   stripPlanHashFromUrl,
   wouldClobberSavedPlan,
 } from '../src/store/autosave';
-import { adoptPlanFileIfBrowserHasOnlyExample } from '../src/store/planFile';
 import { useFloorplanStore } from '../src/store/useFloorplanStore';
 import { encodeFloorplanToUrlHash, decodeFloorplanFromUrlHash } from '../src/core/export/urlSnapshot';
 import { PRESET_FLOORPLANS } from '../src/core/presets';
@@ -407,10 +406,31 @@ describe('Point 1 & Point 4: Shared-Plan Protection and Startup Load Hygiene', (
     controller.dispose();
   });
 
-  it('Point 4: startup adoption from plan-file does NOT mark user interacted, trigger autosave, or create an undo step', async () => {
+  /** Starts the app controller without a shared link; `readPlanFile` supplies the plan file. */
+  function startWithPlanFile(
+    storage: ReturnType<typeof createMemoryStorage>['storage'],
+    readPlanFile: () => Promise<string | null>
+  ) {
+    vi.stubGlobal('localStorage', storage);
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: ++genCounter,
+      getLocationHash: () => '',
+      stripPlanHash: () => {},
+      decodeSharedHash: decodeFloorplanFromUrlHash,
+      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
+      writeLocalBackupBeforeShared: () => {},
+      readPlanFile,
+    });
+    return { controller, started: controller.start() };
+  }
+
+  /** A plan with one named piece; leaves the pristine example in the store. */
+  function makePlanJson(furnitureName: string): string {
     useFloorplanStore.getState().loadPreset('empty-room');
     useFloorplanStore.getState().addFurniture({
-      name: 'From Plan File',
+      name: furnitureName,
       category: 'living',
       widthCm: 140,
       heightCm: 75,
@@ -421,58 +441,61 @@ describe('Point 1 & Point 4: Shared-Plan Protection and Startup Load Hygiene', (
       rotationYDeg: 0,
       color: '#94a3b8',
     });
-    const filePlanJson = useFloorplanStore.getState().exportJson();
-
+    const json = useFloorplanStore.getState().exportJson();
     useFloorplanStore.getState().loadPreset('standard-55');
     useFloorplanStore.setState({ undoStack: [], redoStack: [], canUndo: false, canRedo: false });
+    return json;
+  }
+
+  const furnitureNames = () =>
+    useFloorplanStore.getState().furniture.map((f) => f.name);
+
+  it('startup does not read the plan file when the browser already holds an own plan', async () => {
+    const { storage } = createMemoryStorage({
+      [AUTOSAVE_STORAGE_KEY]: makePlanJson('Own Plan'),
+    });
+    const readPlanFile = vi.fn(async () => null);
+
+    const { controller, started } = startWithPlanFile(storage, readPlanFile);
+    await started;
+
+    expect(readPlanFile).not.toHaveBeenCalled();
+    expect(furnitureNames()).toContain('Own Plan');
+    controller.dispose();
+  });
+
+  it('startup keeps an edit made while the plan file is still loading', async () => {
+    const filePlanJson = makePlanJson('From Plan File');
+    const { storage } = createMemoryStorage();
+    let deliver: (json: string) => void = () => {};
+    const { controller, started } = startWithPlanFile(
+      storage,
+      () => new Promise((resolve) => (deliver = resolve))
+    );
+
+    const { furniture, updateFurniture } = useFloorplanStore.getState();
+    updateFurniture(furniture[0].id, { name: 'Edited Meanwhile' });
+    deliver(filePlanJson);
+    await started;
+
+    expect(furnitureNames()).toContain('Edited Meanwhile');
+    expect(furnitureNames()).not.toContain('From Plan File');
+    controller.dispose();
+  });
+
+  it('Point 4: startup adoption from plan-file does NOT mark user interacted, trigger autosave, or create an undo step', async () => {
+    const filePlanJson = makePlanJson('From Plan File');
     const pristineJson = useFloorplanStore.getState().exportJson();
     rememberPristinePlan(pristineJson);
-
     const { storage } = createMemoryStorage();
-    vi.stubGlobal('localStorage', storage);
 
-    const saveSpy = vi.fn();
-    const adopted = await adoptPlanFileIfBrowserHasOnlyExample({
-      exportJson: () => useFloorplanStore.getState().exportJson(),
-      importJson: (json, opts) => useFloorplanStore.getState().importJson(json, opts),
-      save: saveSpy,
-      read: async () => filePlanJson,
-    });
-
-    expect(adopted).toBe(true);
-    expect(
-      useFloorplanStore.getState().furniture.some((f) => f.name === 'From Plan File')
-    ).toBe(true);
-    expect(saveSpy).not.toHaveBeenCalled();
-    expect(useFloorplanStore.getState().undoStack).toHaveLength(0);
-    expect(useFloorplanStore.getState().canUndo).toBe(false);
-    expect(getHasUserInteracted()).toBe(false);
-    expect(wouldClobberSavedPlan(filePlanJson, pristineJson)).toBe(true);
-
-    // Also test via full controller (subscriber attached before async read resolves)
-    useFloorplanStore.getState().loadPreset('standard-55');
-    useFloorplanStore.setState({ undoStack: [], redoStack: [], canUndo: false, canRedo: false });
-    rememberPristinePlan(useFloorplanStore.getState().exportJson());
-
-    const controller = createAppPersistenceController({
-      getState: () => useFloorplanStore.getState(),
-      subscribe: (listener) => useFloorplanStore.subscribe(listener),
-      generation: ++genCounter,
-      getLocationHash: () => '',
-      stripPlanHash: () => {},
-      decodeSharedHash: decodeFloorplanFromUrlHash,
-      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
-      writeLocalBackupBeforeShared: () => {},
-      readPlanFile: async () => filePlanJson,
-    });
-
-    await controller.start();
+    const { controller, started } = startWithPlanFile(storage, async () => filePlanJson);
+    await started;
     vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 100);
 
-    expect(
-      useFloorplanStore.getState().furniture.some((f) => f.name === 'From Plan File')
-    ).toBe(true);
+    expect(furnitureNames()).toContain('From Plan File');
     expect(getHasUserInteracted()).toBe(false);
+    expect(wouldClobberSavedPlan(filePlanJson, pristineJson)).toBe(true);
     expect(storage.setItem).not.toHaveBeenCalled();
     expect(useFloorplanStore.getState().undoStack).toHaveLength(0);
     expect(useFloorplanStore.getState().canUndo).toBe(false);

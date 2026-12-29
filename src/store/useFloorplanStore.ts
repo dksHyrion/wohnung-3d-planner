@@ -308,9 +308,11 @@ const floorplanStoreApi = createStore<FloorplanState>()((set, get) => {
       }
     };
     collect(state.furniture);
-    for (const snap of state.undoStack) collect(snap.furniture);
-    for (const snap of state.redoStack) collect(snap.furniture);
     for (const variant of state.layoutVariants) collect(variant.furniture);
+    for (const snap of [...state.undoStack, ...state.redoStack]) {
+      collect(snap.furniture);
+      for (const variant of snap.variants ?? []) collect(variant.furniture);
+    }
     const stale = memoryCustomModelIds().filter((id) => !keep.has(id));
     if (stale.length > 0) void deleteCustomModelBlobs(stale).catch(() => {});
   };

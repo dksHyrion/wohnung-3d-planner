@@ -10,8 +10,6 @@ import {
   readPlanAutosave,
   writePlanAutosave,
 } from '../src/server/planAutosaveStore';
-import { rememberPristinePlan, resetAutosaveRestoreForTests } from '../src/store/autosave';
-import { adoptPlanFileIfBrowserHasOnlyExample } from '../src/store/planFile';
 
 const plan = JSON.stringify({
   corners: [],
@@ -24,7 +22,6 @@ describe('Plansicherung als Datei', () => {
   const folders: string[] = [];
 
   afterEach(async () => {
-    resetAutosaveRestoreForTests();
     await Promise.all(folders.splice(0).map((folder) => fs.rm(folder, { recursive: true, force: true })));
   });
 
@@ -88,33 +85,6 @@ describe('Plansicherung als Datei', () => {
       origin: 'http://localhost:5173',
     });
     expect(validOrigin.statusCode).toBe(204);
-  });
-
-  it('holt die Datei nur, wenn im Browser die Beispielwohnung liegt', async () => {
-    rememberPristinePlan('beispiel');
-    const imported: string[] = [];
-    await adoptPlanFileIfBrowserHasOnlyExample({
-      exportJson: () => 'beispiel',
-      importJson: (json) => {
-        imported.push(json);
-        return true;
-      },
-      save: () => {},
-      read: async () => 'dein-plan',
-    });
-    expect(imported).toEqual(['dein-plan']);
-
-    imported.length = 0;
-    await adoptPlanFileIfBrowserHasOnlyExample({
-      exportJson: () => 'schon-verschoben',
-      importJson: (json) => {
-        imported.push(json);
-        return true;
-      },
-      save: () => {},
-      read: async () => 'datei',
-    });
-    expect(imported).toEqual([]);
   });
 });
 

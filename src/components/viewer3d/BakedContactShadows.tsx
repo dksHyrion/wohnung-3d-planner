@@ -17,7 +17,6 @@ export type BakedContactShadowsProps = Omit<
   far?: number;
   smooth?: boolean;
   resolution?: number;
-  frames?: number;
   scale?: number | [x: number, y: number];
   color?: THREE.ColorRepresentation;
   depthWrite?: boolean;
@@ -137,6 +136,8 @@ export function renderBakedContactShadowPass(params: {
   const prevOverrideMaterial = scene.overrideMaterial;
   const prevRenderTarget = gl.getRenderTarget();
   const prevVisible = group.visible;
+  const { autoUpdate: prevShadowAutoUpdate, needsUpdate: prevShadowNeedsUpdate } =
+    gl.shadowMap;
 
   const blurShadows = (amount: number) => {
     blurPlane.visible = true;
@@ -161,6 +162,9 @@ export function renderBakedContactShadowPass(params: {
     group.visible = false;
     scene.background = null;
     scene.overrideMaterial = depthMaterial;
+    // The depth pass needs no sun shadows. A pending update is left to the main pass.
+    gl.shadowMap.autoUpdate = false;
+    gl.shadowMap.needsUpdate = false;
 
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
@@ -173,6 +177,8 @@ export function renderBakedContactShadowPass(params: {
       blurShadows(blur * 0.4);
     }
   } finally {
+    gl.shadowMap.autoUpdate = prevShadowAutoUpdate;
+    gl.shadowMap.needsUpdate = prevShadowNeedsUpdate;
     gl.setRenderTarget(prevRenderTarget);
     group.visible = prevVisible;
     scene.overrideMaterial = prevOverrideMaterial;
@@ -198,7 +204,6 @@ export const BakedContactShadows = React.forwardRef<
 >(function BakedContactShadows(
   {
     scale = 10,
-    frames: _frames = 1,
     opacity = 1,
     width = 1,
     height = 1,

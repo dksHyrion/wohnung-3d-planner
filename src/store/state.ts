@@ -267,9 +267,7 @@ export interface FloorplanState {
   applyCalibration: (realDistanceCm: number) => void;
   cancelCalibration: () => void;
   exportJson: (options?: { includeOverlayImage?: boolean }) => string;
-  importJson: (
-    jsonStr: string,
-    options?: { recordHistory?: boolean; clearHistory?: boolean }
-  ) => boolean;
+  /** `clearHistory` empties undo and redo; otherwise the import is one undo step. */
+  importJson: (jsonStr: string, options?: { clearHistory?: boolean }) => boolean;
   setLanguage: (lang: Language) => void;
 }

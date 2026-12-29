@@ -6,7 +6,11 @@ import {
 import { calculateScaleFromReference } from '../core/tracingMath';
 import { getTranslation } from '../i18n/i18n';
 import type { StoreDeps } from './deps';
-import { wouldClobberSavedPlan } from './autosave';
+import {
+  AUTOSAVE_CORRUPT_KEY,
+  AUTOSAVE_STORAGE_KEY,
+  wouldClobberSavedPlan,
+} from './autosave';
 import { parsePlanJson } from './planImport';
 import { writePlanFile } from './planFile';
 import type { FloorplanState } from './state';
@@ -158,9 +162,9 @@ export function createHistoryActions(deps: StoreDeps): HistoryActions {
     try {
       if (typeof localStorage !== 'undefined') {
         const json = jsonOverride ?? get().exportJson();
-        const existing = localStorage.getItem('wohnung_autosave');
+        const existing = localStorage.getItem(AUTOSAVE_STORAGE_KEY);
         if (wouldClobberSavedPlan(existing, json)) return;
-        localStorage.setItem('wohnung_autosave', json);
+        localStorage.setItem(AUTOSAVE_STORAGE_KEY, json);
         set({ persistenceError: null });
         void writePlanFile(json);
       }
@@ -175,18 +179,15 @@ export function createHistoryActions(deps: StoreDeps): HistoryActions {
   loadFromLocalStorage: () => {
     try {
       if (typeof localStorage !== 'undefined') {
-        const json = localStorage.getItem('wohnung_autosave');
+        const json = localStorage.getItem(AUTOSAVE_STORAGE_KEY);
         if (json) {
-          const ok = get().importJson(json, {
-            recordHistory: false,
-            clearHistory: true,
-          });
+          const ok = get().importJson(json, { clearHistory: true });
           if (ok) {
             set({ persistenceError: null });
             return true;
           } else {
             try {
-              localStorage.setItem('wohnung_autosave.corrupt', json);
+              localStorage.setItem(AUTOSAVE_CORRUPT_KEY, json);
             } catch {
               // ignore
             }
@@ -205,7 +206,7 @@ export function createHistoryActions(deps: StoreDeps): HistoryActions {
   clearLocalStorageBackup: () => {
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('wohnung_autosave');
+        localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
       }
     } catch (err) {
       console.warn('Clear localStorage error:', err);
@@ -380,7 +381,6 @@ export function createHistoryActions(deps: StoreDeps): HistoryActions {
     const activeLevelId =
       normalizedLevels.find((l) => l.index === 0)?.id ?? normalizedLevels[0].id;
     const clearHistory = options?.clearHistory === true;
-    const recordHistory = clearHistory ? false : (options?.recordHistory ?? true);
     setWithCollisions(
       {
         ...plan,
@@ -404,7 +404,7 @@ export function createHistoryActions(deps: StoreDeps): HistoryActions {
             }
           : {}),
       },
-      recordHistory
+      !clearHistory
     );
     const importedImage = plan.backgroundImage;
     if (importedImage?.imageId) {

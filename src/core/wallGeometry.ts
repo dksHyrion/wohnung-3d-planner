@@ -7,6 +7,7 @@ import {
   CollisionIssue,
   EPSILON_CM,
 } from './types';
+import { normalizeDeg360 } from './geometry2d';
 
 export interface WallGeometryInfo {
   lengthCm: number;
@@ -47,6 +48,15 @@ export function getWallGeometry(start: Corner, end: Corner): WallGeometryInfo {
     centerX: (start.x + end.x) / 2,
     centerZ: (start.z + end.z) / 2,
   };
+}
+
+/** Keeps an element centred at `offsetCm` along a wall within that wall. */
+export function clampOffsetToWall(
+  offsetCm: number,
+  halfWidthCm: number,
+  wallLengthCm: number
+): number {
+  return Math.max(halfWidthCm, Math.min(wallLengthCm - halfWidthCm, offsetCm));
 }
 
 export function setWallLengthCm(
@@ -267,7 +277,7 @@ export function findWallSnap(
           snappedWallId: wall.id,
           x: Number(snappedX.toFixed(2)),
           z: Number(snappedZ.toFixed(2)),
-          rotationYDeg: Number((((rotationYDeg % 360) + 360) % 360).toFixed(1)),
+          rotationYDeg: Number(normalizeDeg360(rotationYDeg).toFixed(1)),
           dist: distFromTargetFace,
         };
       }

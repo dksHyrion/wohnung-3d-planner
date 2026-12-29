@@ -17,7 +17,7 @@ import { WindowLightPool3D } from './decor/WindowLightPool3D';
 import { resolveRoofSlopePlanes } from '../../core/roofSlopeMath';
 import { computeWallFixtureBoxes } from '../../core/mepFixtures';
 import { computeWallMiterMap, type WallMiterExtents } from '../../core/wallMiter';
-import { pointInPolygonXZ } from '../../core/geometry2d';
+import { boundsOfPointsXZ, pointInPolygonXZ } from '../../core/geometry2d';
 import { type LevelSlab } from '../../core/slabMath';
 import { computeStairGeometry } from '../../core/stairsMath';
 import { openingLetsLightThrough } from '../../core/doorLeaf';
@@ -404,16 +404,7 @@ export const LevelGroup3D: React.FC<{
 
   const levelCenter = useMemo(() => {
     if (corners.length === 0) return { x: 250, z: 200 };
-    let minX = Infinity,
-      maxX = -Infinity,
-      minZ = Infinity,
-      maxZ = -Infinity;
-    for (const c of corners) {
-      if (c.x < minX) minX = c.x;
-      if (c.x > maxX) maxX = c.x;
-      if (c.z < minZ) minZ = c.z;
-      if (c.z > maxZ) maxZ = c.z;
-    }
+    const { minX, maxX, minZ, maxZ } = boundsOfPointsXZ(corners);
     return { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
   }, [corners]);
 

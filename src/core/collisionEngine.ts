@@ -9,6 +9,7 @@ import {
   FloorplanData,
   FurnitureCollisionReport,
   RoofSlope,
+  RoomPolygon,
   WallFixture,
   EPSILON_CM,
 } from './types';
@@ -423,7 +424,7 @@ export function obbIntersectsDoorSector(
 }
 
 /** Axis-aligned box that encloses the OBBs. Broad phase: disjoint boxes cannot intersect. */
-function enclosingBox(obbs: OBB[]): THREE.Box3 {
+export function enclosingBox(obbs: OBB[]): THREE.Box3 {
   const box = new THREE.Box3();
   for (const obb of obbs) {
     const e = obb.rotation.elements;
@@ -435,6 +436,21 @@ function enclosingBox(obbs: OBB[]): THREE.Box3 {
     box.expandByPoint(new THREE.Vector3(obb.center.x + ex, obb.center.y + ey, obb.center.z + ez));
   }
   return box.expandByScalar(0.01);
+}
+
+/**
+ * The exact sector test accepts edge parameters up to 1e-4 outside an edge, so its slack grows
+ * with the edge length. 10 cm covers pieces of up to 1000 m; the plan import allows 500 m.
+ */
+const DOOR_SWING_BOX_MARGIN_CM = 10;
+
+/** Axis-aligned box around the full circle of a door swing, as broad phase for the sector test. */
+export function doorSwingBox(sector: DoorSwingSector): THREE.Box3 {
+  const { hinge, radiusCm, minY, maxY } = sector;
+  return new THREE.Box3(
+    new THREE.Vector3(hinge.x - radiusCm, minY, hinge.z - radiusCm),
+    new THREE.Vector3(hinge.x + radiusCm, maxY, hinge.z + radiusCm)
+  ).expandByScalar(DOOR_SWING_BOX_MARGIN_CM);
 }
 
 export interface StairObstacleEntry {
@@ -501,7 +517,7 @@ export function computeStairObstaclesForLevel(
   return entries;
 }
 
-interface LevelStaticGeometry {
+export interface LevelStaticGeometry {
   cornerMap: Map<string, Corner>;
   wallMap: Map<string, Wall>;
   openings: WallOpening[];
@@ -515,6 +531,7 @@ interface LevelStaticGeometry {
   doorSwingEntries: Array<{
     opening: WallOpening;
     sector: DoorSwingSector;
+    box: THREE.Box3;
   }>;
   roofPlanes: RoofSlopePlane[];
   fixtureBoxes: ResolvedWallFixtureBox[];
@@ -543,13 +560,17 @@ export function getCollisionStaticCacheSize(): number {
   return levelStaticGeometryCache.size;
 }
 
-function buildLevelStaticGeometry(scoped: {
-  corners: Corner[];
-  walls: Wall[];
-  openings: WallOpening[];
-  roofSlopes?: RoofSlope[];
-  fixtures?: WallFixture[];
-}): LevelStaticGeometry {
+/** Obstacles of one level that do not depend on its furniture. Pass `rooms` if already computed. */
+export function buildLevelStaticGeometry(
+  scoped: {
+    corners: Corner[];
+    walls: Wall[];
+    openings: WallOpening[];
+    roofSlopes?: RoofSlope[];
+    fixtures?: WallFixture[];
+  },
+  rooms?: RoomPolygon[]
+): LevelStaticGeometry {
   const cornerMap = new Map(scoped.corners.map((c) => [c.id, c]));
   const wallMap = new Map(scoped.walls.map((w) => [w.id, w]));
 
@@ -593,10 +614,7 @@ function buildLevelStaticGeometry(scoped: {
     }
   }
 
-  const doorSwingEntries: Array<{
-    opening: WallOpening;
-    sector: DoorSwingSector;
-  }> = [];
+  const doorSwingEntries: LevelStaticGeometry['doorSwingEntries'] = [];
   for (const op of scoped.openings) {
     if (!openingHasSwingArc(op.type)) continue;
     const wall = wallMap.get(op.wallId);
@@ -605,14 +623,14 @@ function buildLevelStaticGeometry(scoped: {
     const end = cornerMap.get(wall.endCornerId);
     if (!start || !end) continue;
     const sector = computeDoorSwingSector(start, end, wall, op);
-    if (sector) doorSwingEntries.push({ opening: op, sector });
+    if (sector) doorSwingEntries.push({ opening: op, sector, box: doorSwingBox(sector) });
   }
 
   const roofSlopes = scoped.roofSlopes ?? [];
   const fixtures = scoped.fixtures ?? [];
   const computedRooms =
     roofSlopes.length > 0 || fixtures.length > 0
-      ? computeFloorPolygons(scoped.corners, scoped.walls)
+      ? (rooms ?? computeFloorPolygons(scoped.corners, scoped.walls))
       : [];
   const roofPlanes =
     roofSlopes.length > 0
@@ -872,6 +890,7 @@ function evaluateSingleLevelCollisions(
 
     // 3. Check intersections against exact 90° circular door swing sectors
     for (const swing of doorSwingEntries) {
+      if (!itemBox.intersectsBox(swing.box)) continue;
       if (itemOBBs.some((obb) => obbIntersectsDoorSector(obb, swing.sector))) {
         const alreadyBlocked = report.issues.some(
           (i) => i.type === 'opening-blocked' && i.targetId === swing.opening.id
@@ -972,6 +991,7 @@ function evaluateSingleLevelCollisions(
 
       // 4b. Check intersection against door swing sectors
       for (const swing of doorSwingEntries) {
+        if (!clearanceBox.intersectsBox(swing.box)) continue;
         if (obbIntersectsDoorSector(clearanceOBB, swing.sector)) {
           const alreadyReported = report.issues.some(
             (i) => i.type === 'clearance-blocked' && i.targetId === swing.opening.id

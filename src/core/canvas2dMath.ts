@@ -14,6 +14,20 @@ export interface RectLike {
   height: number;
 }
 
+/** Zoom limits of the 2D view, as viewBox width in cm. */
+export const MIN_VIEWBOX_WIDTH_CM = 250;
+export const MAX_VIEWBOX_WIDTH_CM = 3000;
+
+/** `preserveAspectRatio="xMidYMid meet"`: pixels per cm and screen position of the viewBox origin. */
+function letterboxTransform(rect: RectLike, viewBox: { w: number; h: number }) {
+  const scale = Math.min(rect.width / viewBox.w, rect.height / viewBox.h);
+  return {
+    scale,
+    offsetX: rect.left + (rect.width - viewBox.w * scale) / 2,
+    offsetY: rect.top + (rect.height - viewBox.h * scale) / 2,
+  };
+}
+
 export interface Matrix2DLike {
   a: number;
   b: number;
@@ -50,11 +64,7 @@ export function clientPointToSvgWorldCm(
     return { x: 0, z: 0 };
   }
 
-  const scale = Math.min(rect.width / viewBox.w, rect.height / viewBox.h);
-  const renderedW = viewBox.w * scale;
-  const renderedH = viewBox.h * scale;
-  const offsetX = rect.left + (rect.width - renderedW) / 2;
-  const offsetY = rect.top + (rect.height - renderedH) / 2;
+  const { scale, offsetX, offsetY } = letterboxTransform(rect, viewBox);
 
   return {
     x: Number((viewBox.x + (clientX - offsetX) / scale).toFixed(1)),
@@ -75,11 +85,22 @@ export function clientDeltaToWorldDelta(
   if (rect.width <= 0 || rect.height <= 0 || viewBox.w <= 0 || viewBox.h <= 0) {
     return { dxCm: 0, dzCm: 0 };
   }
-  const scale = Math.min(rect.width / viewBox.w, rect.height / viewBox.h);
+  const { scale } = letterboxTransform(rect, viewBox);
   return {
     dxCm: dxPx / scale,
     dzCm: dyPx / scale,
   };
+}
+
+/** Moves the view so that the content follows a pointer drag of `dxPx`/`dyPx`. */
+export function panViewBox(
+  startVB: CanvasViewBox,
+  dxPx: number,
+  dyPx: number,
+  rect: RectLike
+): CanvasViewBox {
+  const { dxCm, dzCm } = clientDeltaToWorldDelta(dxPx, dyPx, rect, startVB);
+  return { ...startVB, x: startVB.x - dxCm, y: startVB.y - dzCm };
 }
 
 /**
@@ -89,8 +110,8 @@ export function zoomViewBoxAtPoint(
   viewBox: CanvasViewBox,
   anchorWorldPt: { x: number; z: number },
   factor: number,
-  minW = 250,
-  maxW = 3000
+  minW = MIN_VIEWBOX_WIDTH_CM,
+  maxW = MAX_VIEWBOX_WIDTH_CM
 ): CanvasViewBox {
   const nextW = Math.min(maxW, Math.max(minW, viewBox.w * factor));
   const actualFactor = nextW / viewBox.w;
@@ -165,8 +186,8 @@ export function computePinchPanViewBox(
   curP1: TouchPointLike,
   curP2: TouchPointLike,
   rect: RectLike,
-  minW = 250,
-  maxW = 3000
+  minW = MIN_VIEWBOX_WIDTH_CM,
+  maxW = MAX_VIEWBOX_WIDTH_CM
 ): CanvasViewBox {
   if (rect.width <= 0 || rect.height <= 0 || startVB.w <= 0 || startVB.h <= 0) {
     return { ...startVB };
@@ -192,19 +213,14 @@ export function computePinchPanViewBox(
   const actualFactor = nextW / startVB.w;
   const nextH = startVB.h * actualFactor;
 
-  const startScale = Math.min(rect.width / startVB.w, rect.height / startVB.h);
-  const startOffsetX = rect.left + (rect.width - startVB.w * startScale) / 2;
-  const startOffsetY = rect.top + (rect.height - startVB.h * startScale) / 2;
-  const anchorWorldX = startVB.x + (startMidX - startOffsetX) / startScale;
-  const anchorWorldZ = startVB.y + (startMidY - startOffsetY) / startScale;
-
-  const nextScale = Math.min(rect.width / nextW, rect.height / nextH);
-  const nextOffsetX = rect.left + (rect.width - nextW * nextScale) / 2;
-  const nextOffsetY = rect.top + (rect.height - nextH * nextScale) / 2;
+  const start = letterboxTransform(rect, startVB);
+  const anchorWorldX = startVB.x + (startMidX - start.offsetX) / start.scale;
+  const anchorWorldZ = startVB.y + (startMidY - start.offsetY) / start.scale;
+  const next = letterboxTransform(rect, { w: nextW, h: nextH });
 
   return {
-    x: anchorWorldX - (curMidX - nextOffsetX) / nextScale,
-    y: anchorWorldZ - (curMidY - nextOffsetY) / nextScale,
+    x: anchorWorldX - (curMidX - next.offsetX) / next.scale,
+    y: anchorWorldZ - (curMidY - next.offsetY) / next.scale,
     w: nextW,
     h: nextH,
   };
@@ -296,19 +312,14 @@ export function createCanvas2DViewportGestureController() {
     }
 
     if (middlePan && middlePan.pointerId === e.pointerId) {
-      const { dxCm, dzCm } = clientDeltaToWorldDelta(
-        e.clientX - middlePan.startClientX,
-        e.clientY - middlePan.startClientY,
-        rect,
-        middlePan.startVB
-      );
       return {
         handled: true,
-        nextViewBox: {
-          ...middlePan.startVB,
-          x: middlePan.startVB.x - dxCm,
-          y: middlePan.startVB.y - dzCm,
-        },
+        nextViewBox: panViewBox(
+          middlePan.startVB,
+          e.clientX - middlePan.startClientX,
+          e.clientY - middlePan.startClientY,
+          rect
+        ),
         endedMode: null,
       };
     }

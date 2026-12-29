@@ -1,3 +1,4 @@
+import { normalizeDeg360 } from '../../core/geometry2d';
 import type { AreaRug } from '../../core/types';
 import type { StoreDeps } from '../deps';
 import type { FloorplanState } from '../state';
@@ -71,7 +72,7 @@ export function createRugSlice(deps: StoreDeps): RugActions {
               : r.z,
           rotationYDeg:
             patch.rotationYDeg !== undefined && Number.isFinite(patch.rotationYDeg)
-              ? Number((((patch.rotationYDeg % 360) + 360) % 360).toFixed(1))
+              ? Number(normalizeDeg360(patch.rotationYDeg).toFixed(1))
               : r.rotationYDeg,
         };
       });

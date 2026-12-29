@@ -4,6 +4,17 @@ Chronologisches Append-Only-Protokoll aller Änderungen an der Wissensbasis gem�
 
 ---
 
+## [2026-12-29] Zwei Datenverluste behoben, doppelter Code zusammengeführt
+
+- **Action:** `BUGFIX`, `REFACTOR`, `PERFORMANCE`
+- **Behobene Fehler:**
+  - Der eigene Plan ging verloren, wenn bei geöffnetem geteiltem Plan eine ältere Sicherung wiederhergestellt wurde. Der Knopf ist jetzt ausgeblendet, solange der geteilte Plan den eigenen schützt, und `handleSwapWithBackupPlan` lehnt dann mit `shared-plan-open` ab.
+  - Ein eigenes 3D-Modell, das nur noch in einer gelöschten Layout-Variante steckte, war nach „Rückgängig“ weg. `gcCustomModels` berücksichtigt jetzt auch die Varianten in den Undo- und Redo-Schnappschüssen.
+- **Leistung 3D:** `Scene3D.tsx` gruppiert jede Objektliste einzeln nach Geschoss. Beim Ziehen von Möbeln bleiben Wände, Böden und Bühne unverändert stehen. Der Kontaktschatten rendert die Sonnen-Schattenkarte nicht mehr mit. Türschwenkbereiche haben eine Hüllbox als Vorprüfung (`doorSwingBox`).
+- **Gemeinsame Bausteine statt Kopien:** `buildLevelStaticGeometry` und `enclosingBox` (`collisionEngine.ts`) auch für `freePlacement.ts`, `splitWallInNetwork` (`wallTopology.ts`), `clampOffsetToWall` (`wallGeometry.ts`), `boundsOfPointsXZ` und `normalizeDeg360` (`geometry2d.ts`), `resolveLevelElevationCm` (`levels.ts`), `panViewBox` (`canvas2dMath.ts`).
+- **Entfernt:** `adoptPlanFileIfBrowserHasOnlyExample` (die Logik steckt in `createAppPersistenceController`), die Option `recordHistory` von `importJson`, der unerreichbare Kamera-Rückfall ohne Viewport sowie weitere ungenutzte Optionen.
+- **Prüfung:** 909 Tests in 107 Testdateien und `npm run build` grün. Alter und neuer Stand liefern für Kollision, Platzierung, Wandteilung, Import, Schattensignatur und Kamera bei Zufallsplänen dieselben Ergebnisse.
+
 ## [2026-12-25] Stabilisierung & Feinschliff: 3D-Leistung, 2D-Bedienung, Speichern, Zahlenfelder, Mehrgeschoss & Import/Export
 
 - **Action:** `PERFORMANCE`, `UX`, `PERSISTENCE`, `MULTI_FLOOR`, `IMPORT_EXPORT`, `DOCS`

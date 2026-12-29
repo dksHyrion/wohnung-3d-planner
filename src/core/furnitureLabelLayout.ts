@@ -1,3 +1,4 @@
+import { normalizeDeg360 } from './geometry2d';
 import type { FurnitureItem } from './types';
 
 export const CHAR_WIDTH_FACTOR = 0.58;
@@ -35,7 +36,7 @@ export interface FurnitureLabelLayout {
  * Normalizes an SVG rotation angle (degrees) into (-90, 90] so labels are never upside down.
  */
 export function normalizeLabelAngleDeg(angleDeg: number): number {
-  let a = ((angleDeg % 360) + 360) % 360;
+  let a = normalizeDeg360(angleDeg);
   if (a > 180) a -= 360;
   if (a > 90) a -= 180;
   else if (a <= -90) a += 180;

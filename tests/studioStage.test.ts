@@ -280,11 +280,9 @@ describe('StudioStage3D and Architectural Wall Caps (Phase 1)', () => {
       expect(markup).toContain('name="studio-ground-plane"');
       expect(markup).not.toContain('softShadows');
       expect(markup).toContain('shadow-normalBias="1.2"');
-      // ContactShadows baked once (frames="1") in both beauty and performance modes
-      expect(markup).toContain('frames="1"');
     });
 
-    it('sets ContactShadows frames to 1 in performance quality mode', async () => {
+    it('renders the floor contact shadow with reduced settings in performance quality mode', async () => {
       const { StudioStage3D } = await import('../src/components/viewer3d/StudioStage3D');
       const { useFloorplanStore } = await import('../src/store/useFloorplanStore');
       useFloorplanStore.getState().setQualityMode('performance');
@@ -296,7 +294,6 @@ describe('StudioStage3D and Architectural Wall Caps (Phase 1)', () => {
         })
       );
 
-      expect(markup).toContain('frames="1"');
       expect(markup).toContain('name="floor-contact-shadows"');
       expect(markup).toContain('resolution="512"');
       expect(markup).toContain('opacity="0.42"');

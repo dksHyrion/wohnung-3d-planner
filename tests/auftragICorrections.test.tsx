@@ -544,11 +544,15 @@ describe('Auftrag I — Punkt 4 & 5: Gesicherter eigener Plan, Übernahme-Schutz
       canRedo: false,
     });
     rememberPristinePlan(useFloorplanStore.getState().exportJson());
+    // These tests mount the whole app in a fake window. The lazy 3D view would render there as
+    // soon as its chunk has loaded, which depends on timing.
+    useFloorplanStore.setState({ viewMode: '2d' });
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
     resetAutosaveRestoreForTests();
+    useFloorplanStore.setState({ viewMode: 'split' });
   });
 
   function makePlanJson(markerFurnitureName: string): string {
@@ -759,6 +763,99 @@ describe('Auftrag I — Punkt 4 & 5: Gesicherter eigener Plan, Übernahme-Schutz
       expect(map[AUTOSAVE_BEFORE_SHARED_KEY]).toBe(currentOwnJson);
       expect(map[AUTOSAVE_STORAGE_KEY]).not.toBe(currentOwnJson);
       expect(win.location.hash).toBe('');
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('refuses to swap with an older backup while a shared plan is open, so the protected own plan survives', async () => {
+    const olderBackupJson = makePlanJson('Ältere Sicherung Regal');
+    const currentOwnJson = makePlanJson('Aktueller Eigener Stuhl');
+    const { map, storage } = createMemoryStorage({
+      [AUTOSAVE_STORAGE_KEY]: currentOwnJson,
+      [AUTOSAVE_BEFORE_SHARED_KEY]: olderBackupJson,
+    });
+    vi.stubGlobal('localStorage', storage);
+    const sharedHash = await encodeFloorplanToUrlHash(
+      PRESET_FLOORPLANS['rectangular-room'].data
+    );
+
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: ++genCounter,
+      getLocationHash: () => sharedHash,
+      stripPlanHash: () => {},
+      decodeSharedHash: decodeFloorplanFromUrlHash,
+      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
+      readLocalBackupBeforeShared: () => storage.getItem(AUTOSAVE_BEFORE_SHARED_KEY),
+      writeLocalBackupBeforeShared: (json) => {
+        storage.setItem(AUTOSAVE_BEFORE_SHARED_KEY, json);
+        return true;
+      },
+      readPlanFile: async () => null,
+    });
+
+    const started = controller.start();
+    const refused = { ok: false, reason: 'shared-plan-open' };
+    // While the link is still decoding ...
+    expect(controller.handleSwapWithBackupPlan()).toEqual(refused);
+    await started;
+    // ... and once the shared plan is on screen.
+    expect(controller.handleSwapWithBackupPlan()).toEqual(refused);
+    expect(map[AUTOSAVE_STORAGE_KEY]).toBe(currentOwnJson);
+    expect(map[AUTOSAVE_BEFORE_SHARED_KEY]).toBe(olderBackupJson);
+
+    // Back on the own plan the swap works again and loses nothing.
+    controller.handleReturnToOwnPlan();
+    expect(controller.handleSwapWithBackupPlan()).toEqual({ ok: true });
+    expect(map[AUTOSAVE_STORAGE_KEY]).toContain('Ältere Sicherung Regal');
+    expect(map[AUTOSAVE_BEFORE_SHARED_KEY]).toContain('Aktueller Eigener Stuhl');
+
+    controller.dispose();
+  });
+
+  it('hides the restore button while a shared plan protects the own plan and shows it again afterwards', async () => {
+    const olderBackupJson = makePlanJson('Ältere Sicherung Regal');
+    const currentOwnJson = makePlanJson('Aktueller Eigener Stuhl');
+    const { storage } = createMemoryStorage({
+      [AUTOSAVE_STORAGE_KEY]: currentOwnJson,
+      [AUTOSAVE_BEFORE_SHARED_KEY]: olderBackupJson,
+    });
+    const sharedHash = await encodeFloorplanToUrlHash(
+      PRESET_FLOORPLANS['rectangular-room'].data
+    );
+    const win = createFakeWindow();
+    win.location.hash = sharedHash;
+    win.location.href = `https://planner.local/${sharedHash}`;
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', createFakeDocument());
+    vi.stubGlobal('HTMLElement', FakeHTMLElement);
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+
+    const mounted = mountTree(React.createElement(App));
+    const byTestId = (testId: string) =>
+      findNodes(
+        mounted.container,
+        (n) => n.type === 'button' && n.props['data-testid'] === testId
+      );
+    try {
+      // Still decoding the link: neither banner nor restore button.
+      expect(byTestId('shared-plan-return')).toHaveLength(0);
+      expect(byTestId('restore-previous-own-plan')).toHaveLength(0);
+
+      await vi.waitFor(() => {
+        testReconciler.flushSync(() => {}, undefined);
+        testReconciler.flushPassiveEffects();
+        expect(byTestId('shared-plan-return')).toHaveLength(1);
+      });
+      expect(byTestId('restore-previous-own-plan')).toHaveLength(0);
+
+      flushSyncAction(() => {
+        (byTestId('shared-plan-return')[0].props.onClick as () => void)();
+      });
+      expect(byTestId('restore-previous-own-plan')).toHaveLength(1);
     } finally {
       mounted.unmount();
     }

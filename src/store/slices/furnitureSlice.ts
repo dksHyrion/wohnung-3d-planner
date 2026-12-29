@@ -5,6 +5,7 @@ import {
 } from '../../core/groupTransformMath';
 import { getEntityLevelId } from '../../core/levels';
 import type { AlignmentGuide, FurnitureItem } from '../../core/types';
+import { normalizeDeg360 } from '../../core/geometry2d';
 import { findWallSnap } from '../../core/wallMath';
 import type { StoreDeps } from '../deps';
 import type { FloorplanState } from '../state';
@@ -92,9 +93,7 @@ export function propagateAttachedChildren(
 
       const newX = Number((parentAfter.x + rotRelX).toFixed(2));
       const newZ = Number((parentAfter.z + rotRelZ).toFixed(2));
-      const newRot = Number(
-        ((((item.rotationYDeg + dRotDeg) % 360) + 360) % 360).toFixed(1)
-      );
+      const newRot = Number(normalizeDeg360(item.rotationYDeg + dRotDeg).toFixed(1));
       const newElevation = Math.max(
         0,
         Number((item.elevationCm + dTop).toFixed(2))
@@ -409,9 +408,7 @@ export function createFurnitureSlice(deps: StoreDeps): FurnitureActions {
           pivot.z,
           deltaDeg
         );
-        const nextRot = Number(
-          ((((f.rotationYDeg + deltaDeg) % 360) + 360) % 360).toFixed(1)
-        );
+        const nextRot = Number(normalizeDeg360(f.rotationYDeg + deltaDeg).toFixed(1));
         return {
           ...f,
           x: nextPos.x,

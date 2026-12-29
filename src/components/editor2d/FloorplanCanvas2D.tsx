@@ -11,7 +11,7 @@ import {
   snapValueToGrid,
 } from '../../core/wallMath';
 import {
-  clientDeltaToWorldDelta,
+  panViewBox,
   clientPointToSvgWorldCm,
   computeWallEndpointFromLength,
   createCanvas2DViewportGestureController,
@@ -504,17 +504,12 @@ export const FloorplanCanvas2D: React.FC = () => {
       const svg = svgRef.current;
       if (!svg) return;
       const rect = svg.getBoundingClientRect();
-      const { dxCm, dzCm } = clientDeltaToWorldDelta(
+      const nextVB = panViewBox(
+        dragState.startVB,
         e.clientX - dragState.startClientX,
         e.clientY - dragState.startClientY,
-        rect,
-        dragState.startVB
+        rect
       );
-      const nextVB = {
-        ...dragState.startVB,
-        x: dragState.startVB.x - dxCm,
-        y: dragState.startVB.y - dzCm,
-      };
       dragFrame.schedule(() => setViewBox(nextVB));
       return;
     }

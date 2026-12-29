@@ -1,3 +1,4 @@
+import { boundsOfPointsXZ } from './geometry2d';
 import { getEntityLevelId, normalizeLevels } from './levels';
 import { computeStairGeometry, type PointXZ } from './stairsMath';
 import type { BuildingLevel, Corner, Staircase, Wall } from './types';
@@ -24,24 +25,10 @@ function polygonAreaCm2(poly: PointXZ[]): number {
   return Math.abs(area) / 2;
 }
 
-function boundingBox(poly: PointXZ[]) {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const p of poly) {
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.z < minZ) minZ = p.z;
-    if (p.z > maxZ) maxZ = p.z;
-  }
-  return { minX, maxX, minZ, maxZ };
-}
-
 function holeOverlapsPolygon(hole: PointXZ[], outer: PointXZ[]): boolean {
   if (hole.length < 3 || outer.length < 3) return false;
-  const hb = boundingBox(hole);
-  const ob = boundingBox(outer);
+  const hb = boundsOfPointsXZ(hole);
+  const ob = boundsOfPointsXZ(outer);
   if (
     hb.maxX < ob.minX ||
     hb.minX > ob.maxX ||

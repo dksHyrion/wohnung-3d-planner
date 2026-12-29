@@ -91,7 +91,6 @@ export const SharedPlanBanner: React.FC<SharedPlanBannerProps> = ({
 export const App: React.FC = () => {
   const { t, language } = useTranslation();
   const viewMode = useFloorplanStore((s) => s.viewMode);
-  const saveToLocalStorage = useFloorplanStore((s) => s.saveToLocalStorage);
   const [sharedSession, setSharedSession] = useState<SharedPlanSessionState>(
     createNormalPlanSession
   );
@@ -176,7 +175,7 @@ export const App: React.FC = () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       document.removeEventListener('visibilitychange', handleHide);
     };
-  }, [saveToLocalStorage]);
+  }, []);
 
   const performAdoptShared = (allowOverwriteBackup: boolean) => {
     const controller = persistenceRef.current;
@@ -207,7 +206,7 @@ export const App: React.FC = () => {
     if (!controller) return;
     setRestoreBackupError(null);
     const res = controller.handleSwapWithBackupPlan();
-    if (!res.ok) {
+    if (!res.ok && res.reason !== 'shared-plan-open') {
       setRestoreBackupError(t('planSafety.restoreBackupError'));
     }
   };
@@ -222,7 +221,9 @@ export const App: React.FC = () => {
         {t('common.skipToMain')}
       </a>
       <TopBar
-        hasBackupBeforeShared={hasBackupBeforeShared}
+        hasBackupBeforeShared={
+          hasBackupBeforeShared && sharedSession.mode !== 'shared-protecting'
+        }
         onRestoreBackupBeforeShared={handleRestorePreviousOwnPlan}
         backupError={restoreBackupError}
       />

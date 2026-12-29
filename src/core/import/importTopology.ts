@@ -1,4 +1,5 @@
-import type { Corner, Point2D, Wall } from '../types';
+import { boundsOfPointsXZ } from '../geometry2d';
+import { EPSILON_CM, type Corner, type Point2D, type Wall } from '../types';
 import { splitCrossingWalls } from '../wallMath';
 
 export const WALL_QUAD_MIN_THICKNESS_CM = 5;
@@ -22,7 +23,7 @@ function normalizeClosedPolygonPoints(
   for (const p of pts) {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
     const prev = deduped[deduped.length - 1];
-    if (prev && Math.hypot(p.x - prev.x, p.z - prev.z) < 0.05) {
+    if (prev && Math.hypot(p.x - prev.x, p.z - prev.z) < EPSILON_CM) {
       continue;
     }
     deduped.push(p);
@@ -31,7 +32,7 @@ function normalizeClosedPolygonPoints(
   if (deduped.length >= 2) {
     const first = deduped[0];
     const last = deduped[deduped.length - 1];
-    if (Math.hypot(first.x - last.x, first.z - last.z) < 0.05) {
+    if (Math.hypot(first.x - last.x, first.z - last.z) < EPSILON_CM) {
       deduped.pop();
       isClosed = true;
     }
@@ -74,8 +75,8 @@ function evaluateWallQuadPair(
 
   const thickness = (Math.abs(d1) + Math.abs(d2)) / 2;
   if (
-    thickness < WALL_QUAD_MIN_THICKNESS_CM - 0.05 ||
-    thickness > WALL_QUAD_MAX_THICKNESS_CM + 0.05
+    thickness < WALL_QUAD_MIN_THICKNESS_CM - EPSILON_CM ||
+    thickness > WALL_QUAD_MAX_THICKNESS_CM + EPSILON_CM
   ) {
     return null;
   }
@@ -101,7 +102,7 @@ function evaluateWallQuadPair(
   const centerLen = Math.hypot(dx, dz);
   const effectiveLen = Math.max(centerLen, lu, lv);
   const minAspect = allowMiteredStub ? 1.2 : WALL_QUAD_MIN_ASPECT_RATIO;
-  if (effectiveLen < thickness * minAspect - 0.05) {
+  if (effectiveLen < thickness * minAspect - EPSILON_CM) {
     return null;
   }
   if (allowMiteredStub && centerLen < 10) {
@@ -283,12 +284,7 @@ export function buildWallGraphFromSegments(
   let cleanCorners = corners.filter((c) => usedCornerIds.has(c.id));
 
   if (!options.preserveCoordinates && cleanCorners.length > 0) {
-    let minX = Infinity;
-    let minZ = Infinity;
-    for (const c of cleanCorners) {
-      if (c.x < minX) minX = c.x;
-      if (c.z < minZ) minZ = c.z;
-    }
+    const { minX, minZ } = boundsOfPointsXZ(cleanCorners);
     const shiftX = paddingCm - minX;
     const shiftZ = paddingCm - minZ;
     cleanCorners = cleanCorners.map((c) => ({

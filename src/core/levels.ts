@@ -19,6 +19,19 @@ export function getEntityLevelId(entity: { levelId?: string }): string {
   return entity.levelId ?? DEFAULT_LEVEL_ID;
 }
 
+/** Floor elevation of `levelId`, falling back to the active level, then the first level, then 0. */
+export function resolveLevelElevationCm(
+  levels: BuildingLevel[],
+  levelId: string,
+  activeLevelId: string
+): number {
+  const level =
+    levels.find((l) => l.id === levelId) ??
+    levels.find((l) => l.id === activeLevelId) ??
+    levels[0];
+  return level?.elevationCm ?? 0;
+}
+
 /**
  * Recomputes stacked floor elevations (FOK in cm) from index 0 upwards and downwards.
  * Level with index 0 (or lowest non-negative index) sits at elevationCm = 0.

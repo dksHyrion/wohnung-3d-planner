@@ -1,4 +1,5 @@
 import React from 'react';
+import { AUTOSAVE_CORRUPT_KEY, AUTOSAVE_STORAGE_KEY } from '../../store/autosave';
 
 interface AppErrorBoundaryState {
   hasError: boolean;
@@ -34,10 +35,10 @@ export class AppErrorBoundary extends React.Component<
 
   private handleResetAutosaveAndReload = () => {
     try {
-      const saved = localStorage.getItem('wohnung_autosave');
+      const saved = localStorage.getItem(AUTOSAVE_STORAGE_KEY);
       if (saved) {
-        localStorage.setItem('wohnung_autosave.corrupt', saved);
-        localStorage.removeItem('wohnung_autosave');
+        localStorage.setItem(AUTOSAVE_CORRUPT_KEY, saved);
+        localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
       }
     } catch {
       // ignore storage access issues

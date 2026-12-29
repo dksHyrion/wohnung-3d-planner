@@ -47,15 +47,12 @@ export async function runWhen3DSceneReady(options: {
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
   onReady: () => void;
-  waitForReady?: (timeoutMs: number) => Promise<boolean>;
   timeoutMs?: number;
 }): Promise<boolean> {
-  const wait = options.waitForReady ?? whenScene3DReady;
-  const timeoutMs = options.timeoutMs ?? SCENE3D_READY_TIMEOUT_MS;
   if (options.viewMode === '2d') {
     options.setViewMode('3d-persp');
   }
-  const ready = await wait(timeoutMs);
+  const ready = await whenScene3DReady(options.timeoutMs);
   if (!ready) return false;
   options.onReady();
   return true;

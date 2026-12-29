@@ -6,7 +6,8 @@ import {
   type CameraPreset,
 } from '../../store/useFloorplanStore';
 import { openingIsWalkthrough } from '../../core/doorLeaf';
-import { scopeFloorplanToLevel } from '../../core/levels';
+import { boundsOfPointsXZ } from '../../core/geometry2d';
+import { createDefaultLevel, scopeFloorplanToLevel } from '../../core/levels';
 import {
   applyRoomLabels,
   computeFloorPolygons,
@@ -40,8 +41,10 @@ export interface FitCameraInput {
   preset: Exclude<CameraPreset, 'first-person'>;
   projection: 'orthographic' | 'perspective';
   fovDeg?: number;
-  marginRatio?: number;
 }
+
+/** Free border on each side of the fitted view, as a share of the viewport. */
+const FIT_MARGIN_RATIO = 0.08;
 
 export interface FitCameraResult {
   position: [number, number, number];
@@ -67,13 +70,12 @@ function getPresetDirection(
 
 /**
  * Pure camera framing calculation that fits a 3D axis-aligned bounding box
- * (active floor footprint + wall height) inside the viewport with ~marginRatio
+ * (active floor footprint + wall height) inside the viewport with a small
  * border on each side. Uses `zoom` for orthographic cameras and `distance`
  * for perspective cameras (exact 8-corner frustum fit).
  */
 export function computeFitCameraView(input: FitCameraInput): FitCameraResult {
-  const margin = Math.max(0, Math.min(0.45, input.marginRatio ?? 0.08));
-  const usable = 1 - 2 * margin;
+  const usable = 1 - 2 * FIT_MARGIN_RATIO;
   const safeW = Math.max(1, input.viewportWidth);
   const safeH = Math.max(1, input.viewportHeight);
 
@@ -283,15 +285,7 @@ export const CameraController: React.FC<{
 
   const activeLevel = useMemo(
     () =>
-      levels.find((l) => l.id === activeLevelId) ??
-      levels[0] ?? {
-        id: 'level-0',
-        name: 'EG',
-        index: 0,
-        elevationCm: 0,
-        ceilingHeightCm: 250,
-        slabThicknessCm: 20,
-      },
+      levels.find((l) => l.id === activeLevelId) ?? levels[0] ?? createDefaultLevel(),
     [levels, activeLevelId]
   );
   const levelElevationCm = activeLevel.elevationCm;
@@ -318,23 +312,11 @@ export const CameraController: React.FC<{
   const effectiveRoomBounds = useMemo(() => {
     const boundCorners = scoped.corners.length > 0 ? scoped.corners : corners;
     if (boundCorners.length === 0) return roomBounds;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (const c of boundCorners) {
-      if (c.x < minX) minX = c.x;
-      if (c.x > maxX) maxX = c.x;
-      if (c.z < minZ) minZ = c.z;
-      if (c.z > maxZ) maxZ = c.z;
-    }
+    const bounds = boundsOfPointsXZ(boundCorners);
     return {
-      minX,
-      maxX,
-      minZ,
-      maxZ,
-      cx: (minX + maxX) / 2,
-      cz: (minZ + maxZ) / 2,
+      ...bounds,
+      cx: (bounds.minX + bounds.maxX) / 2,
+      cz: (bounds.minZ + bounds.maxZ) / 2,
     };
   }, [scoped.corners, corners, roomBounds]);
 
@@ -347,10 +329,7 @@ export const CameraController: React.FC<{
   const lastElevationRef = useRef(levelElevationCm);
   const pendingResizeFitRef = useRef(false);
   const pendingResizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSizeRef = useRef<{ width: number; height: number }>({
-    width: size?.width ?? 0,
-    height: size?.height ?? 0,
-  });
+  const lastSizeRef = useRef({ width: size.width, height: size.height });
   const prevPlanRef = useRef({
     levels,
     corners,
@@ -543,9 +522,9 @@ export const CameraController: React.FC<{
   });
 
   useEffect(() => {
-    const viewportWidth = size?.width ?? 0;
-    const viewportHeight = size?.height ?? 0;
-    const hasViewport = viewportWidth > 0 && viewportHeight > 0;
+    // React Three Fiber mounts the scene only once the canvas has a size.
+    const viewportWidth = size.width;
+    const viewportHeight = size.height;
     const isOrtho =
       'isOrthographicCamera' in camera &&
       Boolean((camera as THREE.OrthographicCamera).isOrthographicCamera);
@@ -613,31 +592,33 @@ export const CameraController: React.FC<{
       }, 300);
     }
 
-    const needsInitialFit =
-      !hasInitialFitRef.current && hasViewport && !isFirstPerson;
+    const needsInitialFit = !hasInitialFitRef.current && !isFirstPerson;
     const needsPostViewModeResizeFit =
-      pendingResizeFitRef.current && sizeChanged && hasViewport && !isFirstPerson;
+      pendingResizeFitRef.current && sizeChanged && !isFirstPerson;
     if (needsPostViewModeResizeFit) {
       pendingResizeFitRef.current = false;
     }
 
+    const followLevelElevation = () => {
+      const deltaY = levelElevationCm - prevElevation;
+      if (deltaY === 0) return;
+      camera.position.y += deltaY;
+      if (controls && 'target' in controls) {
+        const orbit = controls as unknown as OrbitControlsLike;
+        orbit.target.y += deltaY;
+        orbit.update();
+      }
+      if (transitionRef.current.active) {
+        transitionRef.current.goalPos.y += deltaY;
+        transitionRef.current.goalTarget.y += deltaY;
+      }
+      camera.updateProjectionMatrix();
+      invalidate();
+    };
+
     if (isFirstPerson) {
       if (!nonceChanged && !eyeLevelChanged && !levelChanged && !planReplaced) {
-        if (levelElevationCm !== prevElevation) {
-          const deltaY = levelElevationCm - prevElevation;
-          camera.position.y += deltaY;
-          if (controls && 'target' in controls) {
-            const orbit = controls as unknown as OrbitControlsLike;
-            orbit.target.y += deltaY;
-            orbit.update();
-          }
-          if (transitionRef.current.active) {
-            transitionRef.current.goalPos.y += deltaY;
-            transitionRef.current.goalTarget.y += deltaY;
-          }
-          camera.updateProjectionMatrix();
-          invalidate();
-        }
+        followLevelElevation();
         return;
       }
       if (viewMode !== '3d-persp') {
@@ -702,7 +683,7 @@ export const CameraController: React.FC<{
       cameraInstanceChanged ||
       needsPostViewModeResizeFit;
 
-    if (shouldImmediateFit && hasViewport) {
+    if (shouldImmediateFit) {
       const pose = computeFitCameraView({
         bounds: activeBounds3D,
         viewportWidth,
@@ -730,92 +711,32 @@ export const CameraController: React.FC<{
     }
 
     if (nonceChanged) {
-      if (hasViewport) {
-        const pose = computeFitCameraView({
-          bounds: activeBounds3D,
-          viewportWidth,
-          viewportHeight,
-          preset: cameraPreset,
-          projection,
-          fovDeg,
-        });
-        transitionRef.current.goalPos.set(
-          pose.position[0],
-          pose.position[1],
-          pose.position[2]
-        );
-        transitionRef.current.goalTarget.set(
-          pose.target[0],
-          pose.target[1],
-          pose.target[2]
-        );
-        transitionRef.current.goalZoom = isOrtho ? pose.zoom : null;
-        transitionRef.current.active = true;
-        hasInitialFitRef.current = true;
-        invalidate();
-        return;
-      }
-
-      const span = Math.max(
-        effectiveRoomBounds.maxX - effectiveRoomBounds.minX,
-        effectiveRoomBounds.maxZ - effectiveRoomBounds.minZ,
-        400
+      const pose = computeFitCameraView({
+        bounds: activeBounds3D,
+        viewportWidth,
+        viewportHeight,
+        preset: cameraPreset,
+        projection,
+        fovDeg,
+      });
+      transitionRef.current.goalPos.set(
+        pose.position[0],
+        pose.position[1],
+        pose.position[2]
       );
-      const targetX = effectiveRoomBounds.cx;
-      const targetY = levelElevationCm + 35;
-      const targetZ = effectiveRoomBounds.cz;
-      let goalX = camera.position.x;
-      let goalY = camera.position.y;
-      let goalZ = camera.position.z;
-
-      if (cameraPreset === 'axonometric') {
-        const dHoriz = span * 0.95;
-        const angleRad = (65 * Math.PI) / 180;
-        const dy = dHoriz * Math.tan(angleRad);
-        const dx = dHoriz * 0.7071;
-        const dz = dHoriz * 0.7071;
-        goalX = targetX + dx;
-        goalY = levelElevationCm + dy;
-        goalZ = targetZ + dz;
-      } else if (cameraPreset === 'isometric') {
-        const dHoriz = span * 1.1;
-        const angleRad = (45 * Math.PI) / 180;
-        const dy = dHoriz * Math.tan(angleRad);
-        const dx = dHoriz * 0.7071;
-        const dz = dHoriz * 0.7071;
-        goalX = targetX + dx;
-        goalY = levelElevationCm + dy;
-        goalZ = targetZ + dz;
-      } else if (cameraPreset === 'top-down') {
-        const dy = span * 1.6;
-        goalX = targetX;
-        goalY = levelElevationCm + dy;
-        goalZ = targetZ + 0.1;
-      }
-
-      transitionRef.current.goalPos.set(goalX, goalY, goalZ);
-      transitionRef.current.goalTarget.set(targetX, targetY, targetZ);
-      transitionRef.current.goalZoom = null;
+      transitionRef.current.goalTarget.set(
+        pose.target[0],
+        pose.target[1],
+        pose.target[2]
+      );
+      transitionRef.current.goalZoom = isOrtho ? pose.zoom : null;
       transitionRef.current.active = true;
+      hasInitialFitRef.current = true;
       invalidate();
       return;
     }
 
-    if (levelElevationCm !== prevElevation) {
-      const deltaY = levelElevationCm - prevElevation;
-      camera.position.y += deltaY;
-      if (controls && 'target' in controls) {
-        const orbit = controls as unknown as OrbitControlsLike;
-        orbit.target.y += deltaY;
-        orbit.update();
-      }
-      if (transitionRef.current.active) {
-        transitionRef.current.goalPos.y += deltaY;
-        transitionRef.current.goalTarget.y += deltaY;
-      }
-      camera.updateProjectionMatrix();
-      invalidate();
-    }
+    followLevelElevation();
   }, [
     activeLevel.id,
     levelElevationCm,
@@ -840,8 +761,8 @@ export const CameraController: React.FC<{
     controls,
     invalidate,
     effectiveRoomBounds,
-    size?.width,
-    size?.height,
+    size.width,
+    size.height,
   ]);
 
   return null;

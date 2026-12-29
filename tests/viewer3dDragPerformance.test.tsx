@@ -32,6 +32,7 @@ const r3fMockState: {
     emit: (type: string) => void;
   };
   invalidate: ReturnType<typeof vi.fn>;
+  size: { width: number; height: number };
   frameCallbacks: Set<FrameCallback>;
 } = {
   gl: null as unknown as THREE.WebGLRenderer,
@@ -39,6 +40,7 @@ const r3fMockState: {
   camera: new THREE.PerspectiveCamera(),
   controls: null as unknown as typeof r3fMockState.controls,
   invalidate: vi.fn(),
+  size: { width: 800, height: 600 },
   frameCallbacks: new Set(),
 };
 
@@ -540,6 +542,34 @@ describe('Point 1: BakedContactShadows lifecycle, disposal, throttling, and clea
     prevOverride.dispose();
   });
 
+  it('does not re-render the sun shadow map while baking and leaves a pending update to the main pass', async () => {
+    const { createBakedContactShadowResources, disposeBakedContactShadowResources, renderBakedContactShadowPass } =
+      await import('../src/components/viewer3d/BakedContactShadows');
+    const mockGl = createMockGl();
+    mockGl.shadowMap.needsUpdate = true;
+    const duringBake: boolean[] = [];
+    mockGl.render.mockImplementation(() => {
+      duringBake.push(mockGl.shadowMap.autoUpdate || mockGl.shadowMap.needsUpdate);
+    });
+    const resources = createBakedContactShadowResources(64, 100, 100, '#000000');
+
+    renderBakedContactShadowPass({
+      gl: mockGl,
+      scene: new THREE.Scene(),
+      group: new THREE.Group(),
+      camera: new THREE.OrthographicCamera(),
+      resources,
+      blur: 1,
+      smooth: true,
+    });
+
+    expect(duringBake.length).toBeGreaterThan(0);
+    expect(duringBake).not.toContain(true);
+    expect(mockGl.shadowMap.autoUpdate).toBe(true);
+    expect(mockGl.shadowMap.needsUpdate).toBe(true);
+    disposeBakedContactShadowResources(resources);
+  });
+
   it('StudioStage3D does not subscribe to furniture moves while floor shadow updates and plinth shadow stays untouched', async () => {
     useFloorplanStore.getState().loadPreset('rectangular-room');
     const itemId = useFloorplanStore.getState().addFurniture({
@@ -757,6 +787,91 @@ describe('Point 3: Memoized FurnitureMesh3D, RugMesh3D and stable Scene3D drag h
 
     mounted.unmount();
     dummyTex.dispose();
+  });
+
+  it('moving furniture re-renders neither walls, room floors nor the studio stage of Scene3D', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('window', {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    try {
+      useFloorplanStore.getState().loadPreset('rectangular-room');
+      const itemId = useFloorplanStore.getState().addFurniture(
+        makeFurniture({ x: 150, z: 150 })
+      );
+      const { Scene3D } = await import('../src/components/viewer3d/Scene3D');
+      const mounted = mountTree(React.createElement(Scene3D));
+
+      // The test reconciler assigns a new props object whenever the owning component re-renders.
+      const snapshot = () => ({
+        walls: findNodes(mounted.container, (n) => n.props.name === 'wall-body').map(
+          (n) => n.props
+        ),
+        floorShapes: findNodes(mounted.container, (n) => n.type === 'shapeGeometry').map(
+          (n) => (n.props.args as unknown[])[0]
+        ),
+        stage: findNodes(mounted.container, (n) => n.props.name === 'studio-stage').map(
+          (n) => n.props
+        ),
+      });
+      const before = snapshot();
+      expect(before.walls.length).toBeGreaterThan(0);
+      expect(before.floorShapes.length).toBeGreaterThan(0);
+      expect(before.stage).toHaveLength(1);
+
+      useFloorplanStore
+        .getState()
+        .moveFurniture(itemId, 190, 170, { recordHistory: false });
+      flushAll();
+
+      const after = snapshot();
+      expect(after.walls.every((props, i) => props === before.walls[i])).toBe(true);
+      expect(after.floorShapes.every((shape, i) => shape === before.floorShapes[i])).toBe(true);
+      expect(after.stage[0]).toBe(before.stage[0]);
+
+      mounted.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('Scene3D cuts the stairwell into the floor of the upper level only', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('window', {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    try {
+      const store = useFloorplanStore;
+      store.getState().loadPreset('rectangular-room');
+      const groundId = store.getState().activeLevelId;
+      const upperId = store.getState().addLevel({ copyFromLevelId: groundId });
+      store.getState().setActiveLevel(groundId);
+      const room = store.getState().corners.filter((c) => (c.levelId ?? groundId) === groundId);
+      store.getState().addStair({
+        x: (Math.min(...room.map((c) => c.x)) + Math.max(...room.map((c) => c.x))) / 2,
+        z: (Math.min(...room.map((c) => c.z)) + Math.max(...room.map((c) => c.z))) / 2,
+        fromLevelId: groundId,
+        toLevelId: upperId,
+      });
+      store.getState().setLevelViewMode('all-stacked');
+
+      const { Scene3D } = await import('../src/components/viewer3d/Scene3D');
+      const mounted = mountTree(React.createElement(Scene3D));
+      const holesOnLevel = (levelId: string) =>
+        findNodes(mounted.container, (n) => n.props.name === `building-level-${levelId}`)
+          .flatMap((level) => findNodes(level, (n) => n.type === 'shapeGeometry'))
+          .map((n) => (n.props.args as THREE.Shape[])[0].holes.length);
+
+      expect(holesOnLevel(groundId)).toEqual([0]);
+      expect(holesOnLevel(upperId)).toEqual([1]);
+      mounted.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('Scene3D keeps drag handler references stable across selection/furniture updates and reads latest store state', async () => {

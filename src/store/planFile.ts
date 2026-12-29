@@ -1,5 +1,3 @@
-import { isPristinePlan } from './autosave';
-
 export const PLAN_FILE_URL = '/api/plan';
 
 /**
@@ -32,34 +30,4 @@ export async function readPlanFile(): Promise<string | null> {
   } catch {
     return null;
   }
-}
-
-/**
- * Liegt im Browser nur die Beispielwohnung, übernimmt die Datei neben dem Programm.
- * Ein echter Plan im Browser bleibt stehen. Eine Änderung während des Lesens auch.
- * Das Laden löst keine Autosicherung aus und hinterlässt einen leeren Rückgängig-Stapel.
- */
-export async function adoptPlanFileIfBrowserHasOnlyExample(args: {
-  exportJson: () => string;
-  importJson: (
-    json: string,
-    options?: { recordHistory?: boolean; clearHistory?: boolean }
-  ) => boolean;
-  save?: (json: string) => void;
-  clearHistory?: () => void;
-  read?: () => Promise<string | null>;
-}): Promise<boolean> {
-  const before = args.exportJson();
-  if (!isPristinePlan(before)) return false;
-  const remote = await (args.read ?? readPlanFile)();
-  if (!remote || isPristinePlan(remote)) return false;
-  if (args.exportJson() !== before) return false;
-  const ok = args.importJson(remote, {
-    recordHistory: false,
-    clearHistory: true,
-  });
-  if (ok) {
-    args.clearHistory?.();
-  }
-  return ok;
 }

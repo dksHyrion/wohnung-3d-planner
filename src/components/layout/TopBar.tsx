@@ -49,10 +49,7 @@ import {
   detectMatchingPresetKey,
   shouldConfirmPresetSwitch,
 } from '../../core/presetMatch';
-import {
-  SCENE3D_READY_TIMEOUT_MS,
-  runWhen3DSceneReady,
-} from '../../core/scene3dReady';
+import { runWhen3DSceneReady } from '../../core/scene3dReady';
 import { EditorTool, ViewMode } from '../../core/types';
 import { buildSharePlanUrl } from '../../core/export/urlSnapshot';
 import { fitOverlayToViewport } from '../../core/tracingMath';
@@ -314,56 +311,38 @@ export const TopBar: React.FC<TopBarProps> = ({
     triggerDownload(md, 'text/markdown;charset=utf-8', `stueckliste-${exportSlug}.md`);
   };
 
-  const handleExportSnapshot = async () => {
-    if (pending3dExport !== null) return;
+  /** Waits for the 3D scene, then hands the export to it. Resolves to true once it was started. */
+  const run3dExport = async (
+    kind: 'snapshot' | 'glb' | 'usdz',
+    eventName: 'wohnung-capture-snapshot' | 'wohnung-export-3d',
+    detail: Record<string, string>
+  ): Promise<boolean> => {
+    if (pending3dExport !== null) return false;
     setExport3dError(null);
-    setPending3dExport('snapshot');
+    setPending3dExport(kind);
     const ok = await runWhen3DSceneReady({
       viewMode: useFloorplanStore.getState().viewMode,
       setViewMode,
-      timeoutMs: SCENE3D_READY_TIMEOUT_MS,
       onReady: () => {
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('wohnung-capture-snapshot', {
-              detail: { prefix: `architektur-render-${exportSlug}` },
-            })
-          );
+          window.dispatchEvent(new CustomEvent(eventName, { detail }));
         }
       },
     });
-    if (!mountedRef.current) return;
+    if (!mountedRef.current) return false;
     setPending3dExport(null);
-    if (!ok) {
-      setExport3dError(t('planSafety.export3dTimeoutError'));
-    }
+    if (!ok) setExport3dError(t('planSafety.export3dTimeoutError'));
+    return ok;
   };
 
-  const trigger3dModelExport = async (format: 'glb' | 'usdz', filename: string) => {
-    if (pending3dExport !== null) return;
-    setExport3dError(null);
-    setPending3dExport(format);
-    const ok = await runWhen3DSceneReady({
-      viewMode: useFloorplanStore.getState().viewMode,
-      setViewMode,
-      timeoutMs: SCENE3D_READY_TIMEOUT_MS,
-      onReady: () => {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('wohnung-export-3d', {
-              detail: { format, filename },
-            })
-          );
-        }
-      },
+  const handleExportSnapshot = () =>
+    run3dExport('snapshot', 'wohnung-capture-snapshot', {
+      prefix: `architektur-render-${exportSlug}`,
     });
-    if (!mountedRef.current) return;
-    setPending3dExport(null);
-    if (ok) {
-      setPlanExportModalOpen(false);
-    } else {
-      setExport3dError(t('planSafety.export3dTimeoutError'));
-    }
+
+  const trigger3dModelExport = async (format: 'glb' | 'usdz', filename: string) => {
+    const ok = await run3dExport(format, 'wohnung-export-3d', { format, filename });
+    if (ok) setPlanExportModalOpen(false);
   };
 
   const handleDownloadGlb = () => {

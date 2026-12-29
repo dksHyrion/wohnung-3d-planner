@@ -5,6 +5,7 @@ import { parsePlanJson } from './planImport';
 export const AUTOSAVE_DELAY_MS = 400;
 export const AUTOSAVE_STORAGE_KEY = 'wohnung_autosave';
 export const AUTOSAVE_BEFORE_SHARED_KEY = 'wohnung_autosave.before_shared';
+export const AUTOSAVE_CORRUPT_KEY = 'wohnung_autosave.corrupt';
 
 export interface PlanSlice {
   levels?: unknown;
@@ -278,10 +279,7 @@ export function stripPlanHashFromUrl(href: string): string {
 
 export interface PersistenceStoreLike extends PlanSlice {
   exportJson: () => string;
-  importJson: (
-    json: string,
-    options?: { recordHistory?: boolean; clearHistory?: boolean }
-  ) => boolean;
+  importJson: (json: string, options?: { clearHistory?: boolean }) => boolean;
   saveToLocalStorage: (jsonOverride?: string) => void;
   loadFromLocalStorage: () => boolean;
 }
@@ -292,7 +290,10 @@ export type AdoptSharedPlanResult =
 
 export type SwapWithBackupResult =
   | { ok: true }
-  | { ok: false; reason: 'no-backup' | 'invalid-backup' | 'backup-write-failed' };
+  | {
+      ok: false;
+      reason: 'shared-plan-open' | 'no-backup' | 'invalid-backup' | 'backup-write-failed';
+    };
 
 export interface BeforeUnloadEventLike {
   preventDefault: () => void;
@@ -329,7 +330,6 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
   let session: SharedPlanSessionState = createNormalPlanSession();
   let initialSharedPlanJson: string | null = null;
   let unsub: (() => void) | null = null;
-  let readyPromise: Promise<void> = Promise.resolve();
 
   const readBackup = (): string | null => {
     if (deps.readLocalBackupBeforeShared) {
@@ -399,6 +399,10 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
     });
   };
 
+  /**
+   * Restores the plan saved in the browser. If that is only the example, the plan file next to the
+   * dev server is used instead, unless the user edits something while it loads.
+   */
   const restoreLocalFallback = async (): Promise<void> => {
     runWithoutAutosave(() => {
       restoreAutosaveForGeneration(deps.generation, () =>
@@ -411,10 +415,7 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
     if (cancelled || !remote || isPristinePlan(remote)) return;
     if (deps.getState().exportJson() !== before) return;
     runWithoutAutosave(() => {
-      deps.getState().importJson(remote, {
-        recordHistory: false,
-        clearHistory: true,
-      });
+      deps.getState().importJson(remote, { clearHistory: true });
     });
   };
 
@@ -426,22 +427,21 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
     if (!hasSharedHash) {
       const pending = restoreLocalFallback();
       attachSubscriber();
-      readyPromise = pending;
-      return readyPromise;
+      return pending;
     }
 
     // Pause autosave while the shared link is decoding so nothing can clobber the user's plan.
-    session = {
+    setSession({
       mode: 'shared-protecting',
       showBanner: false,
       autosavePaused: true,
       hashPresent: true,
       savedOwnPlanJson: null,
       hasUnsavedChanges: false,
-    };
+    });
     attachSubscriber();
 
-    readyPromise = (async () => {
+    return (async () => {
       const sharedPlan = await deps.decodeSharedHash(rawHash);
       if (cancelled) return;
       if (sharedPlan) {
@@ -455,10 +455,7 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
         }
         const nextSession = enterSharedPlanSession(ownPlan);
         runWithoutAutosave(() => {
-          deps.getState().importJson(JSON.stringify(sharedPlan), {
-            recordHistory: false,
-            clearHistory: true,
-          });
+          deps.getState().importJson(JSON.stringify(sharedPlan), { clearHistory: true });
         });
         initialSharedPlanJson =
           nextSession.mode === 'shared-protecting'
@@ -471,8 +468,6 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
       setSession(createNormalPlanSession());
       await restoreLocalFallback();
     })();
-
-    return readyPromise;
   };
 
   const handleAdoptSharedPlan = (
@@ -510,10 +505,7 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
     setSession(action.nextState);
     runWithoutAutosave(() => {
       if (action.restoreOwnPlanJson) {
-        deps.getState().importJson(action.restoreOwnPlanJson, {
-          recordHistory: false,
-          clearHistory: true,
-        });
+        deps.getState().importJson(action.restoreOwnPlanJson, { clearHistory: true });
       } else {
         deps.getState().loadFromLocalStorage();
       }
@@ -524,6 +516,11 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
   };
 
   const handleSwapWithBackupPlan = (): SwapWithBackupResult => {
+    // The swap moves the plan on screen into the backup slot. While a shared plan is open that is
+    // not the user's own plan, which would then be overwritten in both slots.
+    if (session.mode === 'shared-protecting') {
+      return { ok: false, reason: 'shared-plan-open' };
+    }
     const backupJson = readBackup();
     if (!hasBackupBeforeSharedContent(backupJson)) {
       notifyBackupChange(false);
@@ -547,10 +544,7 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
       deps.stripPlanHash();
     }
     const imported = runWithoutAutosave(() =>
-      deps.getState().importJson(backupJson, {
-        recordHistory: false,
-        clearHistory: true,
-      })
+      deps.getState().importJson(backupJson, { clearHistory: true })
     );
     if (!imported) {
       tryWriteBackup(backupJson);
@@ -605,12 +599,8 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
 
   return {
     start,
-    ready: () => readyPromise,
     getSession: () => session,
     hasBackupBeforeShared: () => hasBackupBeforeSharedContent(readBackup()),
-    needsOverwriteBackupConfirmation: () =>
-      Boolean(session.savedOwnPlanJson) &&
-      hasBackupBeforeSharedContent(readBackup()),
     handleAdoptSharedPlan,
     handleReturnToOwnPlan,
     handleSwapWithBackupPlan,

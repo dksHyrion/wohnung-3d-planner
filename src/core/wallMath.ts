@@ -6,6 +6,7 @@ export {
   type WallGeometryInfo,
   getWallGeometry,
   setWallLengthCm,
+  clampOffsetToWall,
   checkWallFitCm,
   findWallSnap,
   shouldCutawayWall,

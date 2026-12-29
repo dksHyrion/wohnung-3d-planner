@@ -13,7 +13,7 @@ import { interpolateMood } from '../../core/lighting/moodPresets';
 import { Corner, Wall, WallOpening } from '../../core/types';
 import { getWallGeometry } from '../../core/wallMath';
 import { openingLetsLightThrough } from '../../core/doorLeaf';
-import type { SunLightDirection } from '../../core/windowLight';
+import { computeEffectiveSunLight, type SunLightDirection } from '../../core/windowLight';
 import {
   computeFloorShadowSignature,
   computePlinthShadowSignature,
@@ -139,7 +139,10 @@ export function computeDominantWindowDirection(
   };
 }
 
-const selectFloorShadowSignature = (state: FloorplanState): string =>
+const selectFloorShadowSignature = (
+  state: FloorplanState,
+  cutawayRevision: number
+): string =>
   computeFloorShadowSignature({
     activeLevelId: state.activeLevelId,
     levels: state.levels,
@@ -153,6 +156,7 @@ const selectFloorShadowSignature = (state: FloorplanState): string =>
     roofSlopes: state.roofSlopes,
     showDecor: state.showDecor,
     cutawayEnabled: state.cutawayEnabled,
+    cutawayRevision,
     levelViewMode: state.levelViewMode,
   });
 
@@ -173,11 +177,9 @@ const FloorContactShadows: React.FC<{
   opacity,
   cutawayRevision = 0,
 }) {
-  const storeSignature = useFloorplanStore(selectFloorShadowSignature);
-  const signature =
-    cutawayRevision > 0
-      ? `${storeSignature}|CR:${cutawayRevision}`
-      : storeSignature;
+  const signature = useFloorplanStore((s) =>
+    selectFloorShadowSignature(s, cutawayRevision)
+  );
   return (
     <BakedContactShadows
       name="floor-contact-shadows"
@@ -188,7 +190,6 @@ const FloorContactShadows: React.FC<{
       blur={blur}
       opacity={opacity}
       color="#292019"
-      frames={1}
       signature={signature}
     />
   );
@@ -263,16 +264,19 @@ export const StudioStage3D: React.FC<StudioStage3DProps> = ({
     [roomBounds, isBeauty]
   );
 
-  const fallbackSunPosition = useMemo<[number, number, number]>(() => {
-    const sunDist = 1800;
-    const elevRad = (mood.sunElevationDeg * Math.PI) / 180;
-    const azimRad = (mood.sunAzimuthDeg * Math.PI) / 180;
-    return [
-      roomBounds.cx + sunDist * Math.cos(elevRad) * Math.sin(azimRad),
-      Math.max(20, sunDist * Math.sin(elevRad)),
-      roomBounds.cz + sunDist * Math.cos(elevRad) * Math.cos(azimRad),
-    ];
-  }, [roomBounds.cx, roomBounds.cz, mood.sunElevationDeg, mood.sunAzimuthDeg]);
+  const fallbackSunPosition = useMemo(
+    () =>
+      computeEffectiveSunLight({
+        corners: [],
+        walls: [],
+        openings: [],
+        roomCenter: { cx: roomBounds.cx, cz: roomBounds.cz },
+        sunElevationDeg: mood.sunElevationDeg,
+        sunAzimuthDeg: mood.sunAzimuthDeg,
+        alignSunWithWindows: false,
+      }).sunPosition,
+    [roomBounds.cx, roomBounds.cz, mood.sunElevationDeg, mood.sunAzimuthDeg]
+  );
 
   const effectiveSunPosition: [number, number, number] = isStudio
     ? (effectiveSun?.sunPosition ?? fallbackSunPosition)
@@ -465,7 +469,6 @@ export const StudioStage3D: React.FC<StudioStage3DProps> = ({
           far={300}
           resolution={isBeauty ? 512 : 256}
           color="#1e293b"
-          frames={1}
           signature={plinthShadowSignature}
         />
       )}

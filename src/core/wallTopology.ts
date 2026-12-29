@@ -8,6 +8,7 @@ import {
 } from './types';
 import { segmentInteriorIntersection2D } from './geometry2d';
 import { getEntityLevelId } from './levels';
+import { clampOffsetToWall } from './wallGeometry';
 
 export interface SplitWallExtras {
   fixtures?: WallFixture[];
@@ -17,9 +18,8 @@ export interface SplitWallExtras {
 
 function reassignOpeningsOnSplit(
   openings: WallOpening[],
-  originalWallId: string,
-  wall1Id: string,
-  wall2Id: string,
+  wallId: string,
+  secondId: string,
   splitDistCm: number,
   wallLenCm: number
 ): WallOpening[] {
@@ -27,13 +27,13 @@ function reassignOpeningsOnSplit(
   const len2 = Math.max(1, wallLenCm - splitDistCm);
 
   return openings.map((op) => {
-    if (op.wallId !== originalWallId) return op;
+    if (op.wallId !== wallId) return op;
 
     const opStart = Math.max(0, op.offsetFromStartCm);
     const opEnd = opStart + op.widthCm;
 
     if (opEnd <= splitDistCm) {
-      return { ...op, wallId: wall1Id };
+      return { ...op, wallId };
     } else if (opStart >= splitDistCm) {
       const rawOffset = Number((opStart - splitDistCm).toFixed(2));
       const widthCm = Number(Math.max(1, Math.min(op.widthCm, len2)).toFixed(2));
@@ -42,7 +42,7 @@ function reassignOpeningsOnSplit(
       );
       return {
         ...op,
-        wallId: wall2Id,
+        wallId: secondId,
         offsetFromStartCm,
         widthCm,
       };
@@ -57,7 +57,7 @@ function reassignOpeningsOnSplit(
         );
         return {
           ...op,
-          wallId: wall1Id,
+          wallId,
           offsetFromStartCm,
           widthCm,
         };
@@ -65,7 +65,7 @@ function reassignOpeningsOnSplit(
         const widthCm = Number(Math.max(1, Math.min(op.widthCm, len2)).toFixed(2));
         return {
           ...op,
-          wallId: wall2Id,
+          wallId: secondId,
           offsetFromStartCm: 0,
           widthCm,
         };
@@ -76,9 +76,8 @@ function reassignOpeningsOnSplit(
 
 function reassignFixturesOnSplit(
   fixtures: WallFixture[],
-  originalWallId: string,
-  wall1Id: string,
-  wall2Id: string,
+  wallId: string,
+  secondId: string,
   splitDistCm: number,
   wallLenCm: number
 ): WallFixture[] {
@@ -87,51 +86,39 @@ function reassignFixturesOnSplit(
   const len2 = Math.max(1, wallLenCm - splitDistCm);
 
   return fixtures.map((fx) => {
-    if (fx.wallId !== originalWallId) return fx;
-    if (fx.offsetFromStartCm < splitDistCm) {
-      const widthCm = Number(Math.min(fx.widthCm, len1).toFixed(2));
-      const halfW = widthCm / 2;
-      const offsetFromStartCm = Number(
-        Math.max(halfW, Math.min(Math.max(halfW, len1 - halfW), fx.offsetFromStartCm)).toFixed(2)
-      );
-      return {
-        ...fx,
-        wallId: wall1Id,
-        widthCm,
-        offsetFromStartCm,
-      };
-    } else {
-      const widthCm = Number(Math.min(fx.widthCm, len2).toFixed(2));
-      const halfW = widthCm / 2;
-      const rawOffset = fx.offsetFromStartCm - splitDistCm;
-      const offsetFromStartCm = Number(
-        Math.max(halfW, Math.min(Math.max(halfW, len2 - halfW), rawOffset)).toFixed(2)
-      );
-      return {
-        ...fx,
-        wallId: wall2Id,
-        widthCm,
-        offsetFromStartCm,
-      };
-    }
+    if (fx.wallId !== wallId) return fx;
+    const onFirstHalf = fx.offsetFromStartCm < splitDistCm;
+    const halfLenCm = onFirstHalf ? len1 : len2;
+    const offsetOnHalfCm = onFirstHalf
+      ? fx.offsetFromStartCm
+      : fx.offsetFromStartCm - splitDistCm;
+    const widthCm = Number(Math.min(fx.widthCm, halfLenCm).toFixed(2));
+    return {
+      ...fx,
+      wallId: onFirstHalf ? wallId : secondId,
+      widthCm,
+      offsetFromStartCm: Number(
+        clampOffsetToWall(offsetOnHalfCm, widthCm / 2, halfLenCm).toFixed(2)
+      ),
+    };
   });
 }
 
 function duplicateRoofSlopesOnSplit(
   roofSlopes: RoofSlope[],
-  originalWallId: string,
-  wall2Id: string,
+  wallId: string,
+  secondId: string,
   makeSlopeId: () => string
 ): RoofSlope[] {
   if (roofSlopes.length === 0) return roofSlopes;
   const next: RoofSlope[] = [];
   for (const rs of roofSlopes) {
     next.push(rs);
-    if (rs.wallId === originalWallId) {
+    if (rs.wallId === wallId) {
       next.push({
         ...rs,
         id: makeSlopeId(),
-        wallId: wall2Id,
+        wallId: secondId,
       });
     }
   }
@@ -140,9 +127,8 @@ function duplicateRoofSlopesOnSplit(
 
 function reassignSnappedFurnitureOnSplit(
   furniture: FurnitureItem[],
-  originalWallId: string,
-  wall1Id: string,
-  wall2Id: string,
+  wallId: string,
+  secondId: string,
   start: Corner,
   ux: number,
   uz: number,
@@ -150,15 +136,98 @@ function reassignSnappedFurnitureOnSplit(
 ): FurnitureItem[] {
   if (furniture.length === 0) return furniture;
   return furniture.map((item) => {
-    if (item.snappedWallId !== originalWallId) return item;
+    if (item.snappedWallId !== wallId) return item;
     const along = (item.x - start.x) * ux + (item.z - start.z) * uz;
-    const targetWallId = along < splitDistCm ? wall1Id : wall2Id;
+    const targetWallId = along < splitDistCm ? wallId : secondId;
     if (targetWallId === item.snappedWallId) return item;
     return {
       ...item,
       snappedWallId: targetWallId,
     };
   });
+}
+
+interface WallNetwork {
+  walls: Wall[];
+  openings: WallOpening[];
+  fixtures: WallFixture[];
+  roofSlopes: RoofSlope[];
+  furniture: FurnitureItem[];
+}
+
+function copyWallNetwork(
+  walls: Wall[],
+  openings: WallOpening[],
+  extras?: SplitWallExtras
+): WallNetwork {
+  return {
+    walls: [...walls],
+    openings: [...openings],
+    fixtures: [...(extras?.fixtures ?? [])],
+    roofSlopes: [...(extras?.roofSlopes ?? [])],
+    furniture: [...(extras?.furniture ?? [])],
+  };
+}
+
+/**
+ * Splits `network.walls[wallIndex]` at `cornerId`: the first half keeps the wall id, the second
+ * half is inserted right after it. Everything attached to the wall moves to the matching half.
+ * Updates `network` in place, which must be the caller's own copy.
+ */
+function splitWallInNetwork(
+  network: WallNetwork,
+  wallIndex: number,
+  cornerId: string,
+  split: {
+    /** Without a start corner, snapped furniture cannot be assigned and keeps its wall. */
+    start: Corner | undefined;
+    ux: number;
+    uz: number;
+    distCm: number;
+    wallLenCm: number;
+  },
+  makeId: (prefix: string) => string
+): void {
+  const wall = network.walls[wallIndex];
+  const { start, ux, uz, distCm, wallLenCm } = split;
+  const secondId = makeId('w');
+  network.walls.splice(
+    wallIndex,
+    1,
+    { ...wall, endCornerId: cornerId },
+    { ...wall, id: secondId, startCornerId: cornerId }
+  );
+  network.openings = reassignOpeningsOnSplit(
+    network.openings,
+    wall.id,
+    secondId,
+    distCm,
+    wallLenCm
+  );
+  network.fixtures = reassignFixturesOnSplit(
+    network.fixtures,
+    wall.id,
+    secondId,
+    distCm,
+    wallLenCm
+  );
+  network.roofSlopes = duplicateRoofSlopesOnSplit(
+    network.roofSlopes,
+    wall.id,
+    secondId,
+    () => makeId('roof')
+  );
+  if (start) {
+    network.furniture = reassignSnappedFurnitureOnSplit(
+      network.furniture,
+      wall.id,
+      secondId,
+      start,
+      ux,
+      uz,
+      distCm
+    );
+  }
 }
 
 /**
@@ -186,11 +255,7 @@ export function splitWallsAtCorner(
   let currentCorners = corners.map((c) => ({ ...c }));
   let currentCorner = { ...corner };
   const cornerMap = new Map(currentCorners.map((c) => [c.id, c]));
-  let currentWalls = [...walls];
-  let currentOpenings = [...openings];
-  let currentFixtures = extras?.fixtures ? [...extras.fixtures] : [];
-  let currentRoofSlopes = extras?.roofSlopes ? [...extras.roofSlopes] : [];
-  let currentFurniture = extras?.furniture ? [...extras.furniture] : [];
+  const network = copyWallNetwork(walls, openings, extras);
   let didSplit = false;
   const makeId = (prefix: string) =>
     generateId
@@ -198,8 +263,8 @@ export function splitWallsAtCorner(
       : `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
   const cornerLevelId = getEntityLevelId(currentCorner);
-  for (let i = 0; i < currentWalls.length; i++) {
-    const wall = currentWalls[i];
+  for (let i = 0; i < network.walls.length; i++) {
+    const wall = network.walls[i];
     if (getEntityLevelId(wall) !== cornerLevelId) {
       continue;
     }
@@ -237,70 +302,19 @@ export function splitWallsAtCorner(
       );
       cornerMap.set(currentCorner.id, currentCorner);
 
-      const wall1Id = wall.id;
-      const wall2Id = makeId('w');
-
-      const wall1: Wall = {
-        ...wall,
-        id: wall1Id,
-        startCornerId: wall.startCornerId,
-        endCornerId: currentCorner.id,
-      };
-
-      const wall2: Wall = {
-        ...wall,
-        id: wall2Id,
-        startCornerId: currentCorner.id,
-        endCornerId: wall.endCornerId,
-      };
-
-      currentWalls.splice(i, 1, wall1, wall2);
-      currentOpenings = reassignOpeningsOnSplit(
-        currentOpenings,
-        wall.id,
-        wall1Id,
-        wall2Id,
-        t,
-        len
-      );
-      currentFixtures = reassignFixturesOnSplit(
-        currentFixtures,
-        wall.id,
-        wall1Id,
-        wall2Id,
-        t,
-        len
-      );
-      currentRoofSlopes = duplicateRoofSlopesOnSplit(
-        currentRoofSlopes,
-        wall.id,
-        wall2Id,
-        () => makeId('roof')
-      );
-      currentFurniture = reassignSnappedFurnitureOnSplit(
-        currentFurniture,
-        wall.id,
-        wall1Id,
-        wall2Id,
-        start,
-        ux,
-        uz,
-        t
+      splitWallInNetwork(
+        network,
+        i,
+        currentCorner.id,
+        { start, ux, uz, distCm: t, wallLenCm: len },
+        makeId
       );
 
       i++;
     }
   }
 
-  return {
-    corners: currentCorners,
-    walls: currentWalls,
-    openings: currentOpenings,
-    fixtures: currentFixtures,
-    roofSlopes: currentRoofSlopes,
-    furniture: currentFurniture,
-    didSplit,
-  };
+  return { corners: currentCorners, ...network, didSplit };
 }
 
 /**
@@ -323,26 +337,16 @@ export function splitCrossingWalls(
   furniture: FurnitureItem[];
   createdWallIds: string[];
 } {
-  let currentCorners = [...corners];
-  let currentWalls = [...walls];
-  let currentOpenings = [...openings];
-  let currentFixtures = extras?.fixtures ? [...extras.fixtures] : [];
-  let currentRoofSlopes = extras?.roofSlopes ? [...extras.roofSlopes] : [];
-  let currentFurniture = extras?.furniture ? [...extras.furniture] : [];
+  const currentCorners = [...corners];
+  const network = copyWallNetwork(walls, openings, extras);
+  const appendUnsplit = () => {
+    network.walls.push(newWall);
+    return { corners: currentCorners, ...network, createdWallIds: [newWall.id] };
+  };
 
   const startCorner = currentCorners.find((c) => c.id === newWall.startCornerId);
   const endCorner = currentCorners.find((c) => c.id === newWall.endCornerId);
-  if (!startCorner || !endCorner) {
-    return {
-      corners: currentCorners,
-      walls: [...currentWalls, newWall],
-      openings: currentOpenings,
-      fixtures: currentFixtures,
-      roofSlopes: currentRoofSlopes,
-      furniture: currentFurniture,
-      createdWallIds: [newWall.id],
-    };
-  }
+  if (!startCorner || !endCorner) return appendUnsplit();
 
   interface CrossingHit {
     wallId: string;
@@ -356,7 +360,7 @@ export function splitCrossingWalls(
   const hits: CrossingHit[] = [];
   const cornerMap = new Map(currentCorners.map((c) => [c.id, c]));
 
-  for (const w of currentWalls) {
+  for (const w of network.walls) {
     if (getEntityLevelId(w) !== newWallLevelId) {
       continue;
     }
@@ -385,17 +389,7 @@ export function splitCrossingWalls(
     });
   }
 
-  if (hits.length === 0) {
-    return {
-      corners: currentCorners,
-      walls: [...currentWalls, newWall],
-      openings: currentOpenings,
-      fixtures: currentFixtures,
-      roofSlopes: currentRoofSlopes,
-      furniture: currentFurniture,
-      createdWallIds: [newWall.id],
-    };
-  }
+  if (hits.length === 0) return appendUnsplit();
 
   hits.sort((a, b) => a.tNew - b.tNew);
 
@@ -422,9 +416,9 @@ export function splitCrossingWalls(
       chainCornerIds.push(junctionCorner.id);
     }
 
-    const wallIdx = currentWalls.findIndex((w) => w.id === hit.wallId);
+    const wallIdx = network.walls.findIndex((w) => w.id === hit.wallId);
     if (wallIdx >= 0) {
-      const targetWall = currentWalls[wallIdx];
+      const targetWall = network.walls[wallIdx];
       if (
         targetWall.startCornerId !== junctionCorner.id &&
         targetWall.endCornerId !== junctionCorner.id
@@ -441,53 +435,13 @@ export function splitCrossingWalls(
             ? (junctionCorner.x - tStart.x) * ux + (junctionCorner.z - tStart.z) * uz
             : hit.distAlongExistingCm;
 
-        const wall1Id = targetWall.id;
-        const wall2Id = generateId('w');
-        const wall1: Wall = {
-          ...targetWall,
-          id: wall1Id,
-          endCornerId: junctionCorner.id,
-        };
-        const wall2: Wall = {
-          ...targetWall,
-          id: wall2Id,
-          startCornerId: junctionCorner.id,
-        };
-        currentWalls.splice(wallIdx, 1, wall1, wall2);
-        currentOpenings = reassignOpeningsOnSplit(
-          currentOpenings,
-          targetWall.id,
-          wall1Id,
-          wall2Id,
-          splitDistCm,
-          existingLen
+        splitWallInNetwork(
+          network,
+          wallIdx,
+          junctionCorner.id,
+          { start: tStart, ux, uz, distCm: splitDistCm, wallLenCm: existingLen },
+          generateId
         );
-        currentFixtures = reassignFixturesOnSplit(
-          currentFixtures,
-          targetWall.id,
-          wall1Id,
-          wall2Id,
-          splitDistCm,
-          existingLen
-        );
-        currentRoofSlopes = duplicateRoofSlopesOnSplit(
-          currentRoofSlopes,
-          targetWall.id,
-          wall2Id,
-          () => generateId('roof')
-        );
-        if (tStart) {
-          currentFurniture = reassignSnappedFurnitureOnSplit(
-            currentFurniture,
-            targetWall.id,
-            wall1Id,
-            wall2Id,
-            tStart,
-            ux,
-            uz,
-            splitDistCm
-          );
-        }
       }
     }
   }
@@ -500,7 +454,7 @@ export function splitCrossingWalls(
   for (let i = 0; i < chainCornerIds.length - 1; i++) {
     const segId = i === 0 ? newWall.id : generateId('w');
     createdWallIds.push(segId);
-    currentWalls.push({
+    network.walls.push({
       ...newWall,
       id: segId,
       startCornerId: chainCornerIds[i],
@@ -508,14 +462,6 @@ export function splitCrossingWalls(
     });
   }
 
-  return {
-    corners: currentCorners,
-    walls: currentWalls,
-    openings: currentOpenings,
-    fixtures: currentFixtures,
-    roofSlopes: currentRoofSlopes,
-    furniture: currentFurniture,
-    createdWallIds,
-  };
+  return { corners: currentCorners, ...network, createdWallIds };
 }
 

@@ -159,7 +159,8 @@ export const NumberField: React.FC<NumberFieldProps> = ({
   const displayedValue = isDirty && dirtyRef.current ? draft : externalText;
 
   const commitDraft = useCallback((updateState: boolean) => {
-    if (!dirtyRef.current) {
+    const snapshot = editSnapshotRef.current;
+    if (!dirtyRef.current || !snapshot) {
       if (updateState) {
         const currentExternal = latestPropsRef.current.externalText;
         draftRef.current = currentExternal;
@@ -168,16 +169,6 @@ export const NumberField: React.FC<NumberFieldProps> = ({
       }
       return;
     }
-
-    const snapshot: EditTargetSnapshot = editSnapshotRef.current ?? {
-      onCommit: latestPropsRef.current.onCommit,
-      onClear: latestPropsRef.current.onClear,
-      min: latestPropsRef.current.min,
-      max: latestPropsRef.current.max,
-      maxDecimals: latestPropsRef.current.maxDecimals,
-      isDerived: latestPropsRef.current.isDerived,
-      initialValue: latestPropsRef.current.value,
-    };
 
     const raw = draftRef.current;
     dirtyRef.current = false;

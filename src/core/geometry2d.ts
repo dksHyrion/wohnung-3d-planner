@@ -1,5 +1,25 @@
 import type { Point2D } from './types';
 
+/** Maps any angle to [0, 360). */
+export function normalizeDeg360(deg: number): number {
+  return ((deg % 360) + 360) % 360;
+}
+
+/** Axis-aligned bounds; without points the result is inverted (min = Infinity, max = -Infinity). */
+export function boundsOfPointsXZ(points: readonly Point2D[]) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
 function ccw(a: Point2D, b: Point2D, c: Point2D): number {
   return (c.z - a.z) * (b.x - a.x) - (b.z - a.z) * (c.x - a.x);
 }

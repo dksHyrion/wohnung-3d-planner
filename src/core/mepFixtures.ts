@@ -12,7 +12,7 @@ import {
   WallFixture,
   WallFixtureType,
 } from './types';
-import { getWallGeometry, isPointInRoom } from './wallMath';
+import { clampOffsetToWall, getWallGeometry, isPointInRoom } from './wallMath';
 import { resolveFurnitureVisual } from './furnitureVisual';
 
 export const WALL_FIXTURE_TYPES: readonly WallFixtureType[] = [
@@ -134,10 +134,10 @@ export function resolveWallFixtureBox(
   const nz = geom.normal.z * sign;
 
   const clampedWidth = Math.max(4, Math.min(geom.lengthCm, fixture.widthCm));
-  const halfW = clampedWidth / 2;
-  const clampedOffset = Math.max(
-    halfW,
-    Math.min(geom.lengthCm - halfW, fixture.offsetFromStartCm)
+  const clampedOffset = clampOffsetToWall(
+    fixture.offsetFromStartCm,
+    clampedWidth / 2,
+    geom.lengthCm
   );
   const depthCm = Math.max(1, fixture.depthCm);
   const heightCm = Math.max(4, fixture.heightCm);

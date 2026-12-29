@@ -2,9 +2,12 @@ import type {
   Corner,
   FurnitureItem,
   Wall,
+  WallFixture,
   WallOpening,
 } from '../../core/types';
+import { normalizeDeg360 } from '../../core/geometry2d';
 import {
+  clampOffsetToWall,
   getWallGeometry,
   setWallLengthCm,
   splitCrossingWalls,
@@ -36,6 +39,26 @@ export type WallActions = Pick<
   | 'updateFixture'
   | 'removeFixture'
 >;
+
+/** Moves fixtures back onto their wall after its length changed; `lengthsCm` lists only those walls. */
+function clampFixturesToWalls(
+  fixtures: WallFixture[],
+  lengthsCm: Map<string, number>
+): WallFixture[] {
+  if (lengthsCm.size === 0) return fixtures;
+  return fixtures.map((fx) => {
+    const wallLengthCm = lengthsCm.get(fx.wallId);
+    if (wallLengthCm === undefined) return fx;
+    const offsetFromStartCm = clampOffsetToWall(
+      fx.offsetFromStartCm,
+      fx.widthCm / 2,
+      wallLengthCm
+    );
+    return offsetFromStartCm === fx.offsetFromStartCm
+      ? fx
+      : { ...fx, offsetFromStartCm };
+  });
+}
 
 export function createWallSlice(deps: StoreDeps): WallActions {
   const { get, setWithCollisions, generateId } = deps;
@@ -91,7 +114,7 @@ export function createWallSlice(deps: StoreDeps): WallActions {
       );
       const wallDeg = (-geom.angleRad * 180) / Math.PI;
       const rawRot = side >= 0 ? wallDeg : wallDeg + 180;
-      const rotationYDeg = Number((((rawRot % 360) + 360) % 360).toFixed(1));
+      const rotationYDeg = Number(normalizeDeg360(rawRot).toFixed(1));
 
       movedCarrierIds.push(item.id);
       return {
@@ -166,7 +189,6 @@ export function createWallSlice(deps: StoreDeps): WallActions {
         })
         .filter((op): op is WallOpening => op !== null);
 
-      // Clamp fixtures on all affected walls just like moveCorner
       const affectedWallLengths = new Map<string, number>();
       for (const affectedWall of affectedWalls) {
         const wStart = cornerMap.get(affectedWall.startCornerId);
@@ -179,21 +201,7 @@ export function createWallSlice(deps: StoreDeps): WallActions {
         }
       }
 
-      const updatedFixtures =
-        affectedWallLengths.size > 0
-          ? state.fixtures.map((fx) => {
-              const len = affectedWallLengths.get(fx.wallId);
-              if (len === undefined) return fx;
-              const halfW = fx.widthCm / 2;
-              const offsetFromStartCm = Math.max(
-                halfW,
-                Math.min(Math.max(halfW, len - halfW), fx.offsetFromStartCm)
-              );
-              return offsetFromStartCm === fx.offsetFromStartCm
-                ? fx
-                : { ...fx, offsetFromStartCm };
-            })
-          : state.fixtures;
+      const updatedFixtures = clampFixturesToWalls(state.fixtures, affectedWallLengths);
 
       // Re-align any furniture item having snappedWallId matching an affected wall
       const affectedWallIds = new Set(affectedWalls.map((w) => w.id));
@@ -544,21 +552,7 @@ export function createWallSlice(deps: StoreDeps): WallActions {
             })
           : state.openings;
 
-      const fixtures =
-        affectedWallIds.size > 0
-          ? state.fixtures.map((fx) => {
-              const len = wallLengths.get(fx.wallId);
-              if (len === undefined) return fx;
-              const halfW = fx.widthCm / 2;
-              const offsetFromStartCm = Math.max(
-                halfW,
-                Math.min(Math.max(halfW, len - halfW), fx.offsetFromStartCm)
-              );
-              return offsetFromStartCm === fx.offsetFromStartCm
-                ? fx
-                : { ...fx, offsetFromStartCm };
-            })
-          : state.fixtures;
+      const fixtures = clampFixturesToWalls(state.fixtures, wallLengths);
 
       const furniture =
         affectedWallIds.size > 0

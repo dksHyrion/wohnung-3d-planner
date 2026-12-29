@@ -208,4 +208,34 @@ describe('Sprint 9B: Custom GLB Model Import & IndexedDB Store', () => {
     expect(inspectorHtml).toContain('custom-glb-upload-section');
     expect(inspectorHtml).toContain('sessel.glb');
   });
+
+  it('keeps a model that only a deleted layout variant used, as long as undo can bring the variant back', () => {
+    const store = useFloorplanStore;
+    const modelId = 'glb-only-in-variant';
+    rememberCustomModelBlob(modelId, new Blob(['glb']));
+    const furnitureId = store.getState().addFurniture({
+      name: 'Eigenes Modell',
+      category: 'living',
+      widthCm: 90,
+      heightCm: 80,
+      depthCm: 85,
+      x: 200,
+      z: 200,
+      elevationCm: 0,
+      rotationYDeg: 0,
+      color: '#64748b',
+      customModelId: modelId,
+    });
+    const variantId = store.getState().saveLayoutVariant('Mit Modell');
+    store.getState().removeFurniture(furnitureId);
+    // As after a reload: the variant is the only place that still refers to the model.
+    store.setState({ undoStack: [], redoStack: [], canUndo: false, canRedo: false });
+
+    store.getState().deleteLayoutVariant(variantId);
+    expect(memoryCustomModelIds()).toContain(modelId);
+
+    store.getState().undo();
+    expect(store.getState().layoutVariants.map((v) => v.id)).toContain(variantId);
+    expect(memoryCustomModelIds()).toContain(modelId);
+  });
 });

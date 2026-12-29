@@ -1,4 +1,4 @@
-import { getEntityLevelId } from './levels';
+import { scopeFloorplanToLevel } from './levels';
 import type {
   AreaRug,
   BuildingLevel,
@@ -147,70 +147,36 @@ export function computeFloorShadowSignature(
   const {
     activeLevelId,
     levels,
-    furniture,
-    corners,
-    walls,
-    openings,
-    rugs,
     stairs,
-    fixtures,
-    roofSlopes,
     showDecor,
     cutawayEnabled,
     cutawayRevision,
     levelViewMode,
   } = input;
+  const { corners, walls, openings, furniture, rugs, fixtures, roofSlopes } =
+    scopeFloorplanToLevel(input, activeLevelId);
 
-  const cornerMap = new Map<string, Corner>();
-  for (const c of corners) {
-    if (getEntityLevelId(c) === activeLevelId) {
-      cornerMap.set(c.id, c);
-    }
-  }
+  const cornerMap = new Map<string, Corner>(corners.map((c) => [c.id, c]));
 
-  const furnParts: string[] = [];
-  for (const f of furniture) {
-    if (getEntityLevelId(f) !== activeLevelId) continue;
-    furnParts.push(
+  const furnParts = furniture.map(
+    (f) =>
       `${f.id}:${f.x},${f.z},${f.elevationCm},${f.rotationYDeg},${f.widthCm},${f.heightCm},${f.depthCm},${f.visual ?? ''},${f.pose ?? ''},${f.hasNightstands ?? ''},${f.customModelId ?? ''}`
-    );
-  }
+  );
 
-  const wallIds = new Set<string>();
-  const wallParts: string[] = [];
-  for (const w of walls) {
-    const onActiveLevel =
-      getEntityLevelId(w) === activeLevelId ||
-      (w.levelId === undefined &&
-        cornerMap.has(w.startCornerId) &&
-        cornerMap.has(w.endCornerId));
-    if (!onActiveLevel) continue;
-    wallIds.add(w.id);
+  const wallParts = walls.map((w) => {
     const start = cornerMap.get(w.startCornerId);
     const end = cornerMap.get(w.endCornerId);
-    wallParts.push(
-      `${w.id}:${start ? `${start.x},${start.z}` : ''}-${end ? `${end.x},${end.z}` : ''},${w.thicknessCm},${w.heightCm}`
-    );
-  }
+    return `${w.id}:${start ? `${start.x},${start.z}` : ''}-${end ? `${end.x},${end.z}` : ''},${w.thicknessCm},${w.heightCm}`;
+  });
 
-  const openingParts: string[] = [];
-  for (const o of openings) {
-    const onActiveLevel =
-      wallIds.has(o.wallId) &&
-      (o.levelId === undefined || o.levelId === activeLevelId);
-    if (!onActiveLevel) continue;
-    openingParts.push(
+  const openingParts = openings.map(
+    (o) =>
       `${o.id}:${o.wallId},${o.type},${o.offsetFromStartCm},${o.widthCm},${o.heightCm},${o.sillHeightCm},${o.swingDirection ?? ''}`
-    );
-  }
+  );
 
-  const rugParts: string[] = [];
-  for (const r of rugs ?? []) {
-    if (getEntityLevelId(r) !== activeLevelId) continue;
-    rugParts.push(
-      `${r.id}:${r.x},${r.z},${r.widthCm},${r.depthCm},${r.rotationYDeg ?? 0}`
-    );
-  }
+  const rugParts = (rugs ?? []).map(
+    (r) => `${r.id}:${r.x},${r.z},${r.widthCm},${r.depthCm},${r.rotationYDeg ?? 0}`
+  );
 
   const levelMap = new Map<string, BuildingLevel>();
   for (const l of levels ?? []) {
@@ -233,27 +199,15 @@ export function computeFloorShadowSignature(
     );
   }
 
-  const fixtureParts: string[] = [];
-  for (const fx of fixtures ?? []) {
-    const onActiveLevel =
-      wallIds.has(fx.wallId) &&
-      (fx.levelId === undefined || fx.levelId === activeLevelId);
-    if (!onActiveLevel) continue;
-    fixtureParts.push(
+  const fixtureParts = (fixtures ?? []).map(
+    (fx) =>
       `${fx.id}:${fx.wallId},${fx.type},${fx.offsetFromStartCm},${fx.widthCm},${fx.heightCm},${fx.depthCm},${fx.elevationCm},${fx.side ?? ''}`
-    );
-  }
+  );
 
-  const roofSlopeParts: string[] = [];
-  for (const rs of roofSlopes ?? []) {
-    const onActiveLevel =
-      wallIds.has(rs.wallId) &&
-      (rs.levelId === undefined || rs.levelId === activeLevelId);
-    if (!onActiveLevel) continue;
-    roofSlopeParts.push(
+  const roofSlopeParts = (roofSlopes ?? []).map(
+    (rs) =>
       `${rs.id}:${rs.wallId},${rs.kneeWallHeightCm},${rs.pitchDeg},${rs.side ?? ''}`
-    );
-  }
+  );
 
   const showDecorKey =
     showDecor === undefined ? '' : showDecor ? '1' : '0';

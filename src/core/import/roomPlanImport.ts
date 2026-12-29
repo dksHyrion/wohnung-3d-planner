@@ -8,6 +8,7 @@ import type {
   Wall,
   WallOpening,
 } from '../types';
+import { normalizeDeg360 } from '../geometry2d';
 import { buildWallGraphFromSegments } from './importTopology';
 
 interface RoomPlanElement {
@@ -51,7 +52,7 @@ function readMatrixTransform(t: number[] | undefined): {
   const tx = txRaw / len;
   const tz = tzRaw / len;
   const rotYDeg = Number(
-    ((((Math.atan2(-tz, tx) * 180) / Math.PI) % 360 + 360) % 360).toFixed(1)
+    normalizeDeg360((Math.atan2(-tz, tx) * 180) / Math.PI).toFixed(1)
   );
   return {
     cxCm: t[12] * 100,

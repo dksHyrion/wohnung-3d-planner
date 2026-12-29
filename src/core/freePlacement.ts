@@ -1,29 +1,21 @@
 import * as THREE from 'three';
 import { OBB } from 'three/addons/math/OBB.js';
 import {
+  buildLevelStaticGeometry,
   checkOBBsAgainstRoofSlopes,
-  computeDoorSwingSector,
   computeFurnitureClearanceOBB,
   computeFurnitureOBBs,
-  computeOpeningThresholdOBB,
   computeStairObstaclesForLevel,
   computeWallOBB,
-  computeWallSegmentOBBs,
+  enclosingBox,
   obbIntersectsDoorSector,
-  type DoorSwingSector,
+  type LevelStaticGeometry,
   type StairObstacleEntry,
 } from './collisionEngine';
-import { openingHasSwingArc } from './doorLeaf';
+import { boundsOfPointsXZ, normalizeDeg360 } from './geometry2d';
 import { DEFAULT_LEVEL_ID } from './levels';
-import {
-  computeWallFixtureBoxes,
-  doesFurnitureBlockFixture,
-  type ResolvedWallFixtureBox,
-} from './mepFixtures';
-import {
-  resolveRoofSlopePlanes,
-  type RoofSlopePlane,
-} from './roofSlopeMath';
+import { doesFurnitureBlockFixture, type ResolvedWallFixtureBox } from './mepFixtures';
+import type { RoofSlopePlane } from './roofSlopeMath';
 import { computeFloorPolygons, isPointInRoom } from './roomPolygons';
 import {
   EPSILON_CM,
@@ -88,24 +80,6 @@ interface BoundedOBB {
   box: THREE.Box3;
 }
 
-function obbEnclosingBox(obbs: OBB[]): THREE.Box3 {
-  const box = new THREE.Box3();
-  for (const obb of obbs) {
-    const e = obb.rotation.elements;
-    const h = obb.halfSize;
-    const ex = Math.abs(e[0]) * h.x + Math.abs(e[3]) * h.y + Math.abs(e[6]) * h.z;
-    const ey = Math.abs(e[1]) * h.x + Math.abs(e[4]) * h.y + Math.abs(e[7]) * h.z;
-    const ez = Math.abs(e[2]) * h.x + Math.abs(e[5]) * h.y + Math.abs(e[8]) * h.z;
-    box.expandByPoint(
-      new THREE.Vector3(obb.center.x - ex, obb.center.y - ey, obb.center.z - ez)
-    );
-    box.expandByPoint(
-      new THREE.Vector3(obb.center.x + ex, obb.center.y + ey, obb.center.z + ez)
-    );
-  }
-  return box.expandByScalar(0.01);
-}
-
 function computeRugOBB(
   x: number,
   z: number,
@@ -127,7 +101,8 @@ function computeRugOBB(
   );
 }
 
-function selectTargetRoom(
+/** The selected room if it exists, otherwise the largest one. */
+export function selectTargetRoom(
   rooms: RoomPolygon[],
   selectedRoomId?: string | null
 ): RoomPolygon | null {
@@ -169,7 +144,8 @@ function generateRingOffsets(ring: number): Array<{ ix: number; iz: number }> {
   return offsets;
 }
 
-function computeCornersFallback(corners: Corner[]): { x: number; z: number } {
+/** Placement origin while no room is closed yet. */
+export function computeCornersFallback(corners: Corner[]): { x: number; z: number } {
   if (corners.length === 0) return { x: 200, z: 200 };
   const sumX = corners.reduce((acc, c) => acc + c.x, 0);
   const sumZ = corners.reduce((acc, c) => acc + c.z, 0);
@@ -215,73 +191,28 @@ export function findFreePlacement(
       }
     : computeCornersFallback(context.corners);
 
-  const cornerMap = new Map(context.corners.map((c) => [c.id, c]));
-  const wallMap = new Map(context.walls.map((w) => [w.id, w]));
+  // Precompute all obstacles once. Furniture shares the static geometry of the collision engine;
+  // rugs only avoid other rugs and whole walls, openings included.
+  let wallObstacles: BoundedOBB[] = [];
+  let openingThresholdObstacles: BoundedOBB[] = [];
+  let doorSwings: LevelStaticGeometry['doorSwingEntries'] = [];
+  let fixtureObstacles: Array<{ fbox: ResolvedWallFixtureBox; box: THREE.Box3 }> = [];
+  let roofPlanes: RoofSlopePlane[] = [];
+  let maxCeilingCm = 0;
+  let stairObstacles: StairObstacleEntry[] = [];
+  const entityObstacles: BoundedOBB[] = [];
+  const existingClearanceObstacles: BoundedOBB[] = [];
 
-  // Precompute wall obstacles once
-  const wallObstacles: BoundedOBB[] = [];
-  const openingThresholdObstacles: BoundedOBB[] = [];
   if (item.kind === 'rug') {
+    const cornerMap = new Map(context.corners.map((c) => [c.id, c]));
     for (const wall of context.walls) {
       const start = cornerMap.get(wall.startCornerId);
       const end = cornerMap.get(wall.endCornerId);
       if (!start || !end) continue;
       if (getWallGeometry(start, end).lengthCm < 1) continue;
       const obb = computeWallOBB(start, end, wall, EPSILON_CM);
-      wallObstacles.push({ obb, box: obbEnclosingBox([obb]) });
+      wallObstacles.push({ obb, box: enclosingBox([obb]) });
     }
-  } else {
-    const openingsByWall = new Map<string, WallOpening[]>();
-    for (const op of context.openings) {
-      const list = openingsByWall.get(op.wallId);
-      if (list) list.push(op);
-      else openingsByWall.set(op.wallId, [op]);
-    }
-    for (const wall of context.walls) {
-      const start = cornerMap.get(wall.startCornerId);
-      const end = cornerMap.get(wall.endCornerId);
-      if (!start || !end) continue;
-      if (getWallGeometry(start, end).lengthCm < 1) continue;
-      const wallOpenings = openingsByWall.get(wall.id) ?? [];
-      const segOBBs = computeWallSegmentOBBs(
-        start,
-        end,
-        wall,
-        wallOpenings,
-        EPSILON_CM
-      );
-      for (const obb of segOBBs) {
-        wallObstacles.push({ obb, box: obbEnclosingBox([obb]) });
-      }
-    }
-    for (const op of context.openings) {
-      if (op.type === 'passage') continue;
-      const wall = wallMap.get(op.wallId);
-      if (!wall) continue;
-      const start = cornerMap.get(wall.startCornerId);
-      const end = cornerMap.get(wall.endCornerId);
-      if (!start || !end) continue;
-      const obb = computeOpeningThresholdOBB(start, end, wall, op, EPSILON_CM);
-      if (obb) {
-        openingThresholdObstacles.push({ obb, box: obbEnclosingBox([obb]) });
-      }
-    }
-  }
-
-  // Precompute furniture / rug obstacles, clearance zones, door swing sectors,
-  // stairs, MEP fixtures, and roof slopes once
-  const entityObstacles: BoundedOBB[] = [];
-  const existingClearanceObstacles: BoundedOBB[] = [];
-  const doorSwingSectors: DoorSwingSector[] = [];
-  let stairObstacles: StairObstacleEntry[] = [];
-  const fixtureObstacles: Array<{ fbox: ResolvedWallFixtureBox; box: THREE.Box3 }> = [];
-  let roofPlanes: RoofSlopePlane[] = [];
-  const maxCeilingCm =
-    context.walls.length > 0
-      ? Math.max(250, ...context.walls.map((w) => w.heightCm))
-      : 250;
-
-  if (item.kind === 'rug') {
     for (const otherRug of context.rugs ?? []) {
       const obb = computeRugOBB(
         otherRug.x,
@@ -290,31 +221,34 @@ export function findFreePlacement(
         otherRug.depthCm,
         otherRug.rotationYDeg ?? 0
       );
-      entityObstacles.push({ obb, box: obbEnclosingBox([obb]) });
+      entityObstacles.push({ obb, box: enclosingBox([obb]) });
     }
   } else {
+    const statics = buildLevelStaticGeometry(context, rooms);
+    wallObstacles = statics.wallEntries;
+    openingThresholdObstacles = statics.openingThresholdEntries;
+    doorSwings = statics.doorSwingEntries;
+    roofPlanes = statics.roofPlanes;
+    maxCeilingCm = statics.maxCeilingCm;
+    fixtureObstacles = statics.fixtureBoxes.map((fbox) => ({
+      fbox,
+      box: enclosingBox(
+        fbox.clearanceZoneObb ? [fbox.obb, fbox.clearanceZoneObb] : [fbox.obb]
+      ),
+    }));
+
     for (const existing of context.furniture) {
       const obbs = computeFurnitureOBBs(existing, EPSILON_CM);
       for (const obb of obbs) {
-        entityObstacles.push({ obb, box: obbEnclosingBox([obb]) });
+        entityObstacles.push({ obb, box: enclosingBox([obb]) });
       }
       const clearanceOBB = computeFurnitureClearanceOBB(existing, EPSILON_CM);
       if (clearanceOBB) {
         existingClearanceObstacles.push({
           obb: clearanceOBB,
-          box: obbEnclosingBox([clearanceOBB]),
+          box: enclosingBox([clearanceOBB]),
         });
       }
-    }
-    for (const op of context.openings) {
-      if (!openingHasSwingArc(op.type)) continue;
-      const wall = wallMap.get(op.wallId);
-      if (!wall) continue;
-      const start = cornerMap.get(wall.startCornerId);
-      const end = cornerMap.get(wall.endCornerId);
-      if (!start || !end) continue;
-      const sector = computeDoorSwingSector(start, end, wall, op);
-      if (sector) doorSwingSectors.push(sector);
     }
     if ((context.stairs?.length ?? 0) > 0) {
       const activeLevelId =
@@ -326,30 +260,6 @@ export function findFreePlacement(
       stairObstacles = computeStairObstaclesForLevel(
         { levels: context.levels, stairs: context.stairs },
         activeLevelId
-      );
-    }
-    if ((context.fixtures?.length ?? 0) > 0) {
-      const resolvedFixtures = computeWallFixtureBoxes(
-        context.corners,
-        context.walls,
-        context.fixtures,
-        rooms
-      );
-      for (const fbox of resolvedFixtures) {
-        fixtureObstacles.push({
-          fbox,
-          box: obbEnclosingBox(
-            fbox.clearanceZoneObb ? [fbox.obb, fbox.clearanceZoneObb] : [fbox.obb]
-          ),
-        });
-      }
-    }
-    if ((context.roofSlopes?.length ?? 0) > 0) {
-      roofPlanes = resolveRoofSlopePlanes(
-        context.corners,
-        context.walls,
-        context.roofSlopes,
-        rooms
       );
     }
   }
@@ -372,7 +282,7 @@ export function findFreePlacement(
         item.depthCm,
         rotationYDeg
       );
-      const candBox = obbEnclosingBox([candOBB]);
+      const candBox = enclosingBox([candOBB]);
       for (const wallEntry of wallObstacles) {
         if (!candBox.intersectsBox(wallEntry.box)) continue;
         if (candOBB.intersectsOBB(wallEntry.obb)) return 'blocked';
@@ -403,7 +313,7 @@ export function findFreePlacement(
     };
 
     const candOBBs = computeFurnitureOBBs(probeItem, EPSILON_CM);
-    const candBox = obbEnclosingBox(candOBBs);
+    const candBox = enclosingBox(candOBBs);
 
     for (const wallEntry of wallObstacles) {
       if (!candBox.intersectsBox(wallEntry.box)) continue;
@@ -426,8 +336,9 @@ export function findFreePlacement(
       }
     }
 
-    for (const sector of doorSwingSectors) {
-      if (candOBBs.some((obb) => obbIntersectsDoorSector(obb, sector))) {
+    for (const swing of doorSwings) {
+      if (!candBox.intersectsBox(swing.box)) continue;
+      if (candOBBs.some((obb) => obbIntersectsDoorSector(obb, swing.sector))) {
         return 'blocked';
       }
     }
@@ -468,7 +379,7 @@ export function findFreePlacement(
     // Check candidate's own clearance zone against walls, furniture, and door swings
     const candClearanceOBB = computeFurnitureClearanceOBB(probeItem, EPSILON_CM);
     if (candClearanceOBB) {
-      const candClearanceBox = obbEnclosingBox([candClearanceOBB]);
+      const candClearanceBox = enclosingBox([candClearanceOBB]);
       for (const wallEntry of wallObstacles) {
         if (!candClearanceBox.intersectsBox(wallEntry.box)) continue;
         if (candClearanceOBB.intersectsOBB(wallEntry.obb)) {
@@ -481,8 +392,9 @@ export function findFreePlacement(
           return 'body-only';
         }
       }
-      for (const sector of doorSwingSectors) {
-        if (obbIntersectsDoorSector(candClearanceOBB, sector)) {
+      for (const swing of doorSwings) {
+        if (!candClearanceBox.intersectsBox(swing.box)) continue;
+        if (obbIntersectsDoorSector(candClearanceOBB, swing.sector)) {
           return 'body-only';
         }
       }
@@ -498,16 +410,7 @@ export function findFreePlacement(
   let maxRing = Math.ceil(Math.sqrt(maxCandidates) / 2) + 1;
 
   if (targetRoom) {
-    minX = Infinity;
-    maxX = -Infinity;
-    minZ = Infinity;
-    maxZ = -Infinity;
-    for (const c of targetRoom.corners) {
-      if (c.x < minX) minX = c.x;
-      if (c.x > maxX) maxX = c.x;
-      if (c.z < minZ) minZ = c.z;
-      if (c.z > maxZ) maxZ = c.z;
-    }
+    ({ minX, maxX, minZ, maxZ } = boundsOfPointsXZ(targetRoom.corners));
     const maxSpan = Math.max(
       origin.x - minX,
       maxX - origin.x,
@@ -518,7 +421,7 @@ export function findFreePlacement(
   }
 
   const baseRotation = item.rotationYDeg ?? 0;
-  const altRotation = (((baseRotation + 90) % 360) + 360) % 360;
+  const altRotation = normalizeDeg360(baseRotation + 90);
 
   const searchOrientation = (
     rotationYDeg: number
