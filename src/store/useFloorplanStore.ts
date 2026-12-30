@@ -26,6 +26,7 @@ import { evaluateFloorplanCollisions } from '../core/collisionEngine';
 import { stabilizeCollisionReports } from '../core/stabilizeCollisionReports';
 import { PRESET_FLOORPLANS } from '../core/presets';
 import { nextFloorplanStoreGeneration, rememberPristinePlan } from './autosave';
+import { requestErgonomics } from './ergonomicsRequest';
 import { createGeometryActions } from './geometry';
 import { createHistoryActions } from './history';
 import { createViewActions } from './view';
@@ -267,19 +268,10 @@ const floorplanStoreApi = createStore<FloorplanState>()((set, get) => {
       collisionReports,
     });
     if (isComputingErgonomics) {
-      void sharedErgonomicsWorkerClient
-        .evaluateErgonomicsAsync(ergonomicsPlanData, {
-          immediate: recordHistory,
-          levelId: activeLevelId,
-        })
-        .then((res) => {
-          if (!res || !get().showPassageHeatmap) return;
-          set({
-            passageReport: res.passageReport,
-            ergonomicsScorecard: res.ergonomicsScorecard,
-            isComputingErgonomics: false,
-          });
-        });
+      requestErgonomics({ get, set }, ergonomicsPlanData, {
+        immediate: recordHistory,
+        levelId: activeLevelId,
+      });
     }
     gcOverlays();
     gcCustomModels();

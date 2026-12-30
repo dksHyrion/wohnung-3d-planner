@@ -151,7 +151,7 @@ describe('Code Review Important Fixes (Packages 1, 2 & 3)', () => {
     expect(geom.landings[0].depthCm).toBeGreaterThanOrEqual(110);
   });
 
-  it('Package 3: worker client resolves pending promises with null on worker error instead of hanging', async () => {
+  it('Package 3: worker client answers pending requests itself on worker error instead of hanging', async () => {
     let errorListener: ((e: MessageEvent) => void) | null = null;
     const fakeWorker: WorkerLike = {
       postMessage: () => {
@@ -172,7 +172,7 @@ describe('Code Review Important Fixes (Packages 1, 2 & 3)', () => {
     const res = await client.evaluateErgonomicsAsync(makeMinimalPlan(), {
       immediate: true,
     });
-    expect(res).toBeNull();
+    expect(res?.ergonomicsScorecard.overallScore).toBeGreaterThanOrEqual(0);
   });
 
   it('Package 3: variant mutations are undoable and planImport rejects invalid stair level refs', () => {

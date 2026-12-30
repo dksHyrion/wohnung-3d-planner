@@ -1186,6 +1186,56 @@ describe('Point 5: Shadow map pause during OrbitControls drag and refresh on wal
 
     mounted.unmount();
   });
+
+  it('cuts the wall away again after switching cutaway off and on without moving the camera', async () => {
+    const { WallGroup3D } = await import(
+      '../src/components/viewer3d/LevelGroup3D'
+    );
+    const wallGroup = (cutawayEnabled: boolean) =>
+      React.createElement(WallGroup3D, {
+        wall: {
+          id: 'w1',
+          startCornerId: 'c1',
+          endCornerId: 'c2',
+          thicknessCm: 15,
+          heightCm: 250,
+        },
+        start: { id: 'c1', x: 0, z: 0 },
+        end: { id: 'c2', x: 400, z: 0 },
+        openings: [],
+        roomCenter: { x: 200, z: 200 },
+        cutawayEnabled,
+        isSelected: false,
+        showDecor: false,
+        onSelectWall,
+        onSelectOpening,
+      });
+    const onSelectWall = vi.fn();
+    const onSelectOpening = vi.fn();
+    // Outside the room, so the wall between camera and room is cut away.
+    r3fMockState.camera.position.set(200, 300, -300);
+    const mounted = mountTree(wallGroup(true));
+    // A cut wall keeps a low base, so its centre sits below half the wall height.
+    const isCut = () =>
+      findNodes(mounted.container, (n) => n.props.name === 'wall-body').every(
+        (n) => (n.props.position as number[])[1] < 125
+      );
+    const frame = () => {
+      runFrames(1);
+      flushAll();
+    };
+
+    frame();
+    expect(isCut()).toBe(true);
+    mounted.update(wallGroup(false));
+    frame();
+    expect(isCut()).toBe(false);
+    mounted.update(wallGroup(true));
+    frame();
+    expect(isCut()).toBe(true);
+
+    mounted.unmount();
+  });
 });
 
 describe('Point 6: Snapshot capture calls invalidate() after restoring toneMapping', () => {

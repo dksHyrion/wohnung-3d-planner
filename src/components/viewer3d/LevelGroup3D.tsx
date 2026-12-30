@@ -106,6 +106,8 @@ export const WallGroup3D = React.memo<WallGroup3DProps>(({
     glRef.current = gl;
     invalidateRef.current = invalidate;
     if (!cutawayEnabled) {
+      // Forget the camera, so that switching cutaway on again re-evaluates a resting camera.
+      lastCamRef.current.x = NaN;
       if (isCutaway) {
         setIsCutaway(false);
         gl.shadowMap.needsUpdate = true;

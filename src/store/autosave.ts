@@ -1,5 +1,6 @@
-import type { FloorplanData } from '../core/types';
+import type { BackgroundImageOverlay, FloorplanData } from '../core/types';
 import { extractPlanHashParam } from '../core/export/urlSnapshot';
+import { backgroundImageForExport } from '../core/overlayImageStore';
 import { parsePlanJson } from './planImport';
 
 export const AUTOSAVE_DELAY_MS = 400;
@@ -20,7 +21,19 @@ export interface PlanSlice {
   fixtures?: unknown;
   layoutVariants?: unknown;
   activeVariantId?: unknown;
-  backgroundImage: unknown;
+  backgroundImage: BackgroundImageOverlay | null | undefined;
+}
+
+/** Ignores the runtime address of the pixels, which is attached later and never saved. */
+function backgroundImageChanged(
+  prev: PlanSlice['backgroundImage'],
+  next: PlanSlice['backgroundImage']
+): boolean {
+  if (prev === next) return false;
+  return (
+    JSON.stringify(backgroundImageForExport(prev)) !==
+    JSON.stringify(backgroundImageForExport(next))
+  );
 }
 
 export function planContentChanged(prev: PlanSlice, next: PlanSlice): boolean {
@@ -37,7 +50,7 @@ export function planContentChanged(prev: PlanSlice, next: PlanSlice): boolean {
     prev.fixtures !== next.fixtures ||
     prev.layoutVariants !== next.layoutVariants ||
     prev.activeVariantId !== next.activeVariantId ||
-    prev.backgroundImage !== next.backgroundImage
+    backgroundImageChanged(prev.backgroundImage, next.backgroundImage)
   );
 }
 
@@ -453,17 +466,20 @@ export function createAppPersistenceController(deps: AppPersistenceControllerDep
             ownPlan = filePlan;
           }
         }
-        const nextSession = enterSharedPlanSession(ownPlan);
-        runWithoutAutosave(() => {
-          deps.getState().importJson(JSON.stringify(sharedPlan), { clearHistory: true });
-        });
-        initialSharedPlanJson =
-          nextSession.mode === 'shared-protecting'
-            ? deps.getState().exportJson()
-            : null;
-        setSession(nextSession);
-        return;
+        const imported = runWithoutAutosave(() =>
+          deps.getState().importJson(JSON.stringify(sharedPlan), { clearHistory: true })
+        );
+        if (imported) {
+          const nextSession = enterSharedPlanSession(ownPlan);
+          initialSharedPlanJson =
+            nextSession.mode === 'shared-protecting'
+              ? deps.getState().exportJson()
+              : null;
+          setSession(nextSession);
+          return;
+        }
       }
+      // Unreadable link or unusable plan: carry on with the user's own plan.
       initialSharedPlanJson = null;
       setSession(createNormalPlanSession());
       await restoreLocalFallback();

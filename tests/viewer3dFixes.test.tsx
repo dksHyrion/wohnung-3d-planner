@@ -776,6 +776,46 @@ describe('Points 1, 2, 4, 6, 7: Scene3D drag cleanup, level elevation, unified s
     mounted.unmount();
   });
 
+  it('leaves item and undo stack alone when a gizmo returns to its start before the next frame', async () => {
+    const { Scene3D } = await import('../src/components/viewer3d/Scene3D');
+    useFloorplanStore.getState().selectEntity('f-l0', 'furniture');
+    const mounted = mountTree(React.createElement(Scene3D));
+    const node = (name: string) =>
+      findNodes(mounted.container, (n) => n.props.name === name)[0];
+    const fire = (handler: unknown, event: Record<string, unknown>) =>
+      (handler as (e: unknown) => void)({ stopPropagation: vi.fn(), ...event });
+    const item = () =>
+      useFloorplanStore.getState().furniture.find((f) => f.id === 'f-l0')!;
+    const before = item();
+
+    // Rotation ring: away and back between two frames
+    const start = new THREE.Vector3(120, 2.5, 250);
+    fire(node('rotation-ring-gizmo-3d').props.onPointerDown, { point: start });
+    flushAll();
+    const { onPointerMove } = node('drag-plane-3d').props;
+    fire(onPointerMove, { point: new THREE.Vector3(170, 2.5, 200) });
+    fire(onPointerMove, { point: start });
+    mockWin.dispatchEvent(new Event('pointerup'));
+    flushAll();
+    expect(item().rotationYDeg).toBe(before.rotationYDeg);
+
+    // Elevation handle: up and back between two frames
+    fire(node('elevation-handle-gizmo-3d').props.onPointerDown, { clientY: 300 });
+    flushAll();
+    const root = findNodes(
+      mounted.container,
+      (n) => n.type === 'div' && typeof n.props.onPointerMove === 'function'
+    )[0];
+    fire(root.props.onPointerMove, { clientY: 240 });
+    fire(root.props.onPointerMove, { clientY: 300 });
+    mockWin.dispatchEvent(new Event('pointerup'));
+    flushAll();
+    expect(item().elevationCm).toBe(before.elevationCm);
+
+    expect(useFloorplanStore.getState().undoStack).toHaveLength(0);
+    mounted.unmount();
+  });
+
   it('Point 7: does not mount/load PostFX3D in performance mode, lazy-loads on isBeauty and calls invalidate()', async () => {
     const { Scene3D } = await import('../src/components/viewer3d/Scene3D');
     const loadsBefore = postFxTracker.loadCount;

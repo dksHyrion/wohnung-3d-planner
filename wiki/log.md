@@ -4,6 +4,16 @@ Chronologisches Append-Only-Protokoll aller Änderungen an der Wissensbasis gem�
 
 ---
 
+## [2026-12-30] Fünf kleine Fehler behoben
+
+- **Action:** `BUGFIX`
+- **Laufwege-Prüfung:** Fällt der Hintergrund-Worker aus, rechnet `ergonomicsWorkerClient.ts` im Hauptthread weiter. Scheitert die Berechnung selbst, verschwindet die Anzeige „Berechne…“. Beide Aufrufer im Store nutzen dafür `requestErgonomics` (`src/store/ergonomicsRequest.ts`).
+- **Geteilter Link mit unbrauchbarem Plan:** `createAppPersistenceController` öffnet den eigenen Plan, statt das Beispiel als geteilten Plan auszugeben.
+- **Cutaway-Wände:** Aus- und wieder Einschalten wirkt sofort, auch wenn die Kamera ruht (`LevelGroup3D.tsx`).
+- **Hintergrundbild:** Das Nachladen der Pixel gilt nicht mehr als Änderung am Plan und löst kein Speichern aus (`planContentChanged` in `autosave.ts`).
+- **Dreh- und Höhengriff in 3D:** Wer den Griff bewegt und vor dem nächsten Bild zurückkehrt, hinterlässt keine kleine Änderung mehr (`Scene3D.tsx`).
+- **Prüfung:** 915 Tests in 107 Testdateien und `npm run build` grün. Laufwege, geteilter Link und Cutaway zusätzlich im Browser gegen den alten Stand geprüft.
+
 ## [2026-12-29] Zwei Datenverluste behoben, doppelter Code zusammengeführt
 
 - **Action:** `BUGFIX`, `REFACTOR`, `PERFORMANCE`

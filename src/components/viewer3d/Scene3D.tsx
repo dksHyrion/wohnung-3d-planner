@@ -519,6 +519,8 @@ export const Scene3D: React.FC = () => {
           normalizeDeg360(draggingGizmo.startItemRotDeg).toFixed(1)
         );
         if (!gizmoHasPushedUndoRef.current && nextRot === startRotNorm) {
+          // Back at the start before anything was committed: drop the move still waiting.
+          dragFrame.cancel();
           return;
         }
         const itemId = draggingGizmo.singleItemId;
@@ -600,6 +602,7 @@ export const Scene3D: React.FC = () => {
     );
     const { itemId, startElevationCm } = draggingGizmo;
     if (!gizmoHasPushedUndoRef.current && nextElev === startElevationCm) {
+      dragFrame.cancel();
       return;
     }
     dragFrame.schedule(() => {

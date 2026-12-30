@@ -130,7 +130,7 @@ Analysiert alle Engstellen und Durchgangsbreiten nach DIN 18040 / Neufert:
 - **Visualisierung:**
   - **2D:** Gestrichelte Linien und kontraststarke Pill-Badges im SVG-Canvas (`pointer-events: none`).
   - **3D (`PassageClearance3D.tsx`):** Flache Bodenstreifen ($Y = 0.4\text{ cm}$, `depthWrite={false}`) und 3D `<Html>` Badges.
-  - **Wann gerechnet wird:** `setWithCollisions` aktualisiert `collisionReports` (referenzstabilisiert über `stabilizeCollisionReports`) und berechnet bei aktiver Heatmap `passageReport` sowie `ergonomicsScorecard` für das aktive Geschoss (`activeLevelId`) über `sharedErgonomicsWorkerClient` (mit synchronem Fallback in Worker-freien Umgebungen; Standarddistanz `DEFAULT_MAX_PASSAGE_DISTANCE_CM = 120` in `ergonomicsEngine.ts`). Ist die Heatmap aus, bleiben `passageReport` und `ergonomicsScorecard` `null`, und laufende Worker-Aufträge werden abgebrochen.
+  - **Wann gerechnet wird:** `setWithCollisions` aktualisiert `collisionReports` (referenzstabilisiert über `stabilizeCollisionReports`) und berechnet bei aktiver Heatmap `passageReport` sowie `ergonomicsScorecard` für das aktive Geschoss (`activeLevelId`) über `sharedErgonomicsWorkerClient` (mit Berechnung im Hauptthread, wenn es keinen Worker gibt oder er ausfällt; Standarddistanz `DEFAULT_MAX_PASSAGE_DISTANCE_CM = 120` in `ergonomicsEngine.ts`). Ist die Heatmap aus, bleiben `passageReport` und `ergonomicsScorecard` `null`, und laufende Worker-Aufträge werden abgebrochen.
   - **Anzeige:** `FloorplanCanvas2D`, `PassageClearance3D` und die TopBar lesen nur dieses Ergebnis. Sie rufen `evaluatePassageClearances` nicht selbst auf.
   - **TopBar:** Die Taste heißt „Laufwege“. Die Zahl kritischer Engstellen steht daran, sobald die Heatmap an ist und der Bericht welche enthält.
 

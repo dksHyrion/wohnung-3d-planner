@@ -6,6 +6,7 @@ import { sharedErgonomicsWorkerClient } from '../../core/workers/ergonomicsWorke
 import { PRESET_FLOORPLANS } from '../../core/presets';
 import { DEFAULT_LEVEL_ID, normalizeLevels, scopeFloorplanToLevel } from '../../core/levels';
 import type { StoreDeps } from '../deps';
+import { requestErgonomics } from '../ergonomicsRequest';
 import type { FloorplanState } from '../state';
 
 export type PresetActions = Pick<
@@ -66,27 +67,19 @@ export function createPresetSlice(deps: StoreDeps): PresetActions {
         showPassageHeatmap: true,
         isComputingErgonomics: true,
       });
-      void sharedErgonomicsWorkerClient
-        .evaluateErgonomicsAsync(
-          {
-            corners: state.corners,
-            walls: state.walls,
-            openings: state.openings,
-            furniture: state.furniture,
-            roomLabels: state.roomLabels,
-            levels: state.levels,
-            stairs: state.stairs,
-          },
-          { immediate: true, levelId: state.activeLevelId }
-        )
-        .then((res) => {
-          if (!res || !get().showPassageHeatmap) return;
-          set({
-            passageReport: res.passageReport,
-            ergonomicsScorecard: res.ergonomicsScorecard,
-            isComputingErgonomics: false,
-          });
-        });
+      requestErgonomics(
+        deps,
+        {
+          corners: state.corners,
+          walls: state.walls,
+          openings: state.openings,
+          furniture: state.furniture,
+          roomLabels: state.roomLabels,
+          levels: state.levels,
+          stairs: state.stairs,
+        },
+        { immediate: true, levelId: state.activeLevelId }
+      );
     },
 
     loadPreset: (presetKey) => {

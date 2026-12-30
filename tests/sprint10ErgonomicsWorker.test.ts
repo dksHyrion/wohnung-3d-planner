@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import ReactDOMServer from 'react-dom/server';
 import { processErgonomicsWorkerRequest } from '../src/core/workers/ergonomicsWorkerProtocol';
 import {
   createErgonomicsWorkerClient,
+  sharedErgonomicsWorkerClient,
   type WorkerLike,
 } from '../src/core/workers/ergonomicsWorkerClient';
 import { PRESET_FLOORPLANS } from '../src/core/presets';
@@ -173,6 +174,69 @@ describe('Sprint 10B: Store Sync Fallback & Scorecard Status UI', () => {
   beforeEach(() => {
     useFloorplanStore.getState().loadPreset('standard-55');
     useFloorplanStore.getState().setLanguage('de');
+  });
+
+  describe('when the worker fails', () => {
+    /** Fails like a worker whose script cannot be loaded: an error event after each request. */
+    class BrokenWorker {
+      private onError: ((event: MessageEvent) => void) | null = null;
+      addEventListener(type: string, listener: (event: MessageEvent) => void) {
+        if (type === 'error') this.onError = listener;
+      }
+      removeEventListener() {}
+      terminate() {}
+      postMessage() {
+        queueMicrotask(() => this.onError?.(new MessageEvent('error')));
+      }
+    }
+
+    /** Answers like a worker whose evaluation threw. */
+    class ThrowingWorker extends MockWorker {
+      override postMessage(data: unknown): void {
+        const { requestId } = data as { requestId: number };
+        queueMicrotask(() => this.emitMessage({ requestId, kind: 'error', message: 'boom' }));
+      }
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      useFloorplanStore.getState().setShowPassageHeatmap(false);
+      sharedErgonomicsWorkerClient.dispose();
+    });
+
+    it('still shows results after the worker crashed, calculated on the main thread', async () => {
+      vi.stubGlobal('Worker', BrokenWorker);
+      useFloorplanStore.getState().loadPreset('standard-55');
+
+      useFloorplanStore.getState().setShowPassageHeatmap(true);
+      expect(useFloorplanStore.getState().isComputingErgonomics).toBe(true);
+      await vi.waitFor(() =>
+        expect(useFloorplanStore.getState().isComputingErgonomics).toBe(false)
+      );
+      expect(useFloorplanStore.getState().passageReport).not.toBeNull();
+      expect(useFloorplanStore.getState().ergonomicsScorecard).not.toBeNull();
+
+      // Same for the recalculation after an edit.
+      const before = useFloorplanStore.getState().ergonomicsScorecard;
+      const { furniture, updateFurniture } = useFloorplanStore.getState();
+      updateFurniture(furniture[0].id, { x: furniture[0].x + 40 });
+      expect(useFloorplanStore.getState().isComputingErgonomics).toBe(true);
+      await vi.waitFor(() =>
+        expect(useFloorplanStore.getState().isComputingErgonomics).toBe(false)
+      );
+      expect(useFloorplanStore.getState().ergonomicsScorecard).not.toBe(before);
+    });
+
+    it('stops showing "computing" when the evaluation itself fails', async () => {
+      vi.stubGlobal('Worker', ThrowingWorker);
+      useFloorplanStore.getState().loadPreset('standard-55');
+
+      useFloorplanStore.getState().setShowPassageHeatmap(true);
+      await vi.waitFor(() =>
+        expect(useFloorplanStore.getState().isComputingErgonomics).toBe(false)
+      );
+      expect(useFloorplanStore.getState().passageReport).toBeNull();
+    });
   });
 
   it('renders computing status badge in ErgonomicsScorecardSection when isComputingErgonomics is true', () => {

@@ -19,6 +19,7 @@ import {
 import { useFloorplanStore } from '../src/store/useFloorplanStore';
 import { encodeFloorplanToUrlHash, decodeFloorplanFromUrlHash } from '../src/core/export/urlSnapshot';
 import { PRESET_FLOORPLANS } from '../src/core/presets';
+import type { BackgroundImageOverlay } from '../src/core/types';
 import { SharedPlanBanner } from '../src/App';
 import { setGlobalLanguage } from '../src/i18n/i18n';
 
@@ -449,6 +450,75 @@ describe('Point 1 & Point 4: Shared-Plan Protection and Startup Load Hygiene', (
 
   const furnitureNames = () =>
     useFloorplanStore.getState().furniture.map((f) => f.name);
+
+  it('startup falls back to the own plan when the shared link holds an unusable plan', async () => {
+    const { storage } = createMemoryStorage({
+      [AUTOSAVE_STORAGE_KEY]: makePlanJson('Own Plan'),
+    });
+    vi.stubGlobal('localStorage', storage);
+    // Passes the shape check of the link decoder, but the plan import rejects the corner.
+    const broken = structuredClone(PRESET_FLOORPLANS['rectangular-room'].data);
+    broken.corners[0] = { id: 'c-broken' } as (typeof broken.corners)[number];
+    const onSessionChange = vi.fn();
+    const controller = createAppPersistenceController({
+      getState: () => useFloorplanStore.getState(),
+      subscribe: (listener) => useFloorplanStore.subscribe(listener),
+      generation: ++genCounter,
+      getLocationHash: () => '#plan=b64:broken',
+      stripPlanHash: () => {},
+      decodeSharedHash: async () => broken,
+      readLocalSavedPlan: () => storage.getItem(AUTOSAVE_STORAGE_KEY),
+      writeLocalBackupBeforeShared: () => {},
+      readPlanFile: async () => null,
+      onSessionChange,
+    });
+
+    await controller.start();
+
+    expect(controller.getSession().mode).toBe('normal');
+    expect(onSessionChange).not.toHaveBeenCalledWith(
+      expect.objectContaining({ showBanner: true })
+    );
+    expect(furnitureNames()).toContain('Own Plan');
+    controller.dispose();
+  });
+
+  it('attaching the stored pixels of a background image neither saves nor counts as an edit', async () => {
+    const { storage } = createMemoryStorage({
+      [AUTOSAVE_STORAGE_KEY]: makePlanJson('Own Plan'),
+    });
+    const { controller, started } = startWithPlanFile(storage, async () => null);
+    await started;
+    const image: BackgroundImageOverlay = {
+      id: 'bg',
+      url: '',
+      imageId: 'img-1',
+      filename: 'plan.png',
+      xCm: 0,
+      zCm: 0,
+      widthCm: 400,
+      heightCm: 300,
+      rotationDeg: 0,
+      opacity: 0.5,
+      visible: true,
+      locked: false,
+      naturalWidthPx: 800,
+      naturalHeightPx: 600,
+    };
+    useFloorplanStore.setState({ backgroundImage: image });
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 100);
+    storage.setItem.mockClear();
+
+    useFloorplanStore.setState({ backgroundImage: { ...image, url: 'blob:pixels' } });
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 100);
+    expect(storage.setItem).not.toHaveBeenCalled();
+
+    // A real change of the image is still saved.
+    useFloorplanStore.setState({ backgroundImage: { ...image, url: 'blob:pixels', xCm: 25 } });
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 100);
+    expect(storage.setItem).toHaveBeenCalled();
+    controller.dispose();
+  });
 
   it('startup does not read the plan file when the browser already holds an own plan', async () => {
     const { storage } = createMemoryStorage({

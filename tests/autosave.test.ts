@@ -16,7 +16,7 @@ const slice = {
   furniture: 1,
   rugs: 1,
   roomLabels: 1,
-  backgroundImage: 1,
+  backgroundImage: null,
 };
 
 describe('Autosave', () => {
